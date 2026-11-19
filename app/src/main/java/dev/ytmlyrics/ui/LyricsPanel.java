@@ -9,12 +9,13 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.view.ViewGroup;
+import android.widget.BaseAdapter;
+import android.widget.ListView;
 import android.widget.TextView;
 import dev.ytmlyrics.core.Candidate;
-import dev.ytmlyrics.core.Lrc;
 import dev.ytmlyrics.core.LyricsOffset;
-import java.util.ArrayList;
+import dev.ytmlyrics.core.TimedLyrics;
 import java.util.List;
 
 /** Replaces the page content returned to the host; native content is mounted only as fallback. */
@@ -37,21 +38,23 @@ public final class LyricsPanel extends FrameLayout {
     }
     private static final int INK = Color.rgb(15, 15, 15);
     private final TextView status;
-    private final ScrollView scroll;
-    private final LinearLayout lyrics;
+    private final ListView scroll;
+    private final FallbackRows fallback = new FallbackRows();
     private final Actions actions;
     private final AmlLyricsView renderer;
+    private final LyricsNavigationEdge navigation;
     private final LinearLayout menuRow;
     private final LyricsQuickActions quickActions;
     private long serial;
     private String message = "";
-    private final List<TextView> rows = new ArrayList<>();
     private final FrameLayout custom;
     private final ExclusiveContent<View> content;
     private View nativeContent;
-    private List<Lrc.Line> lines = List.of();
+    private List<TimedLyrics.Line> lines = List.of();
     private Candidate selected;
     private int active = -1;
+    private boolean snap = true;
+    private long positionMs;
     private long lastTouch;
     private int edgeColor=ArtworkFrame.DEFAULT_COLOR;
 
@@ -79,43 +82,60 @@ public final class LyricsPanel extends FrameLayout {
         status.setGravity(Gravity.CENTER_VERTICAL);
         status.setPadding(dp(16), dp(8), dp(16), dp(8));
         column.addView(status, new LinearLayout.LayoutParams(-1, -2));
-        scroll = new ScrollView(context) {
+        scroll = new ListView(context) {
             @Override public boolean dispatchTouchEvent(MotionEvent event) {
                 if (event.getActionMasked() == MotionEvent.ACTION_DOWN || event.getActionMasked() == MotionEvent.ACTION_MOVE)
                     lastTouch = SystemClock.uptimeMillis();
                 return super.dispatchTouchEvent(event);
             }
+            @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+                super.onSizeChanged(w, h, oldw, oldh);
+                if (h > 0 && oldh == 0 && active >= 0) post(() -> {
+                    if (getVisibility() == VISIBLE && active >= 0 && !manualScroll()) align(active, false);
+                });
+            }
         };
-        scroll.setFillViewport(true);
         scroll.setBackgroundColor(INK);
         scroll.setVisibility(GONE);
-        lyrics = new LinearLayout(context);
-        lyrics.setOrientation(LinearLayout.VERTICAL);
-        lyrics.setPadding(dp(24), dp(24), dp(24), dp(80));
-        scroll.addView(lyrics, new ScrollView.LayoutParams(-1, -2));
+        scroll.setPadding(dp(24), dp(24), dp(24), dp(24));
+        scroll.setDivider(null);
+        scroll.setAdapter(fallback);
+        scroll.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < lines.size()) actions.seek(lines.get(position).startMs());
+        });
         FrameLayout body = new FrameLayout(context);
         content = new ExclusiveContent<>(new ExclusiveContent.Mount<View>() {
             @Override public void add(View view) { body.addView(view,new FrameLayout.LayoutParams(-1,-1)); }
             @Override public void remove(View view) { body.removeView(view); }
         });
         custom = new FrameLayout(context);
-        custom.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
         renderer = moduleApk == null ? null : new AmlLyricsView(context,moduleApk,new AmlLyricsView.Callbacks() {
             @Override public void seek(long time) { actions.seek(time); }
             @Override public void changed() { updateBody(); }
         });
-        if(renderer!=null){renderer.setVisibility(GONE);custom.addView(renderer,new FrameLayout.LayoutParams(-1,-1));}
+        if(renderer!=null)custom.addView(renderer,new FrameLayout.LayoutParams(-1,-1));
+        // Keep WebView visible to the compositor, below the opaque fallback until its first frame is ready.
+        custom.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
+        navigation = new LyricsNavigationEdge(body, this::navigationOverlap);
+        body.addOnAttachStateChangeListener(new OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View view) { updateNavigation(); }
+            @Override public void onViewDetachedFromWindow(View view) { navigation.stop(); }
+        });
         column.addView(body,new LinearLayout.LayoutParams(-1,0,1));
     }
     public void display(Candidate candidate, String message) {
         this.message=message;
-        menuRow.setBackgroundColor(candidate!=null && candidate.hasSynced()?edgeColor:INK);
         if (selected != candidate) {
             selected = candidate;
+            lines = candidate == null ? List.of() : candidate.timeline();
             serial++;
-            if(renderer!=null)renderer.data(candidate,serial,actions.translations());
-            buildFallback();
+            active = -1;
+            snap = true;
+            lastTouch = 0;
+            fallback.notifyDataSetChanged();
+            if(renderer!=null)renderer.data(candidate,lines,serial,actions.translations());
         }
+        menuRow.setBackgroundColor(!lines.isEmpty()?edgeColor:INK);
         updateBody();
         setBackgroundColor(INK);
     }
@@ -126,76 +146,105 @@ public final class LyricsPanel extends FrameLayout {
         quickActions.syncState(anchor,songKey,offsetMs);
     }
     public View syncAnchor(){return quickActions.syncAnchor();}
-    private void buildFallback() {
-        Candidate candidate=selected;
-        active = -1;
-        rows.clear();
-        lyrics.removeAllViews();
-        scroll.scrollTo(0, 0);
-        lines = candidate == null ? List.of() : candidate.lines();
-        if (candidate != null) {
-            if (!lines.isEmpty()) {
-                for (int i=0;i<lines.size();i++) {
-                    Lrc.Line line=lines.get(i);
-                    String translation = candidate.timeline().get(i).translation();
-                    TextView row = text((line.text().isBlank() ? "♪" : line.text())
-                            + (actions.translations() && !translation.isBlank() ? "\n"+translation : ""), 22);
-                    row.setTextColor(Color.GRAY);
-                    row.setPadding(0, dp(10), 0, dp(10));
-                    row.setOnClickListener(v -> actions.seek(line.timeMs()));
-                    row.setContentDescription(line.text() + "，点击跳转播放");
-                    rows.add(row);
-                    lyrics.addView(row, new LinearLayout.LayoutParams(-1, -2));
-                }
-            } else {
-                TextView plain = text(candidate.plain(), 21);
+    private final class FallbackRows extends BaseAdapter {
+        @Override public int getCount() { return selected == null ? 0 : Math.max(1, lines.size()); }
+        @Override public Object getItem(int position) { return lines.isEmpty() ? selected.plain() : lines.get(position); }
+        @Override public long getItemId(int position) { return position; }
+        @Override public int getViewTypeCount() { return 2; }
+        @Override public int getItemViewType(int position) { return lines.isEmpty() ? 1 : 0; }
+        @Override public boolean areAllItemsEnabled() { return false; }
+        @Override public boolean isEnabled(int position) { return !lines.isEmpty(); }
+        @android.annotation.SuppressLint("SetTextI18n") // Lyrics and provider translations stay verbatim.
+        @Override public View getView(int position, View recycled, ViewGroup parent) {
+            if (lines.isEmpty()) {
+                TextView plain = recycled instanceof TextView view ? view : text("", 21);
+                plain.setText(selected.plain());
                 plain.setLineSpacing(dp(8), 1);
                 plain.setTextIsSelectable(true);
-                lyrics.addView(plain, new LinearLayout.LayoutParams(-1, -2));
+                return plain;
             }
+            TextView row = recycled instanceof TextView view ? view : text("", 22);
+            TimedLyrics.Line line = lines.get(position);
+            row.setText((line.text().isBlank() ? "♪" : line.text())
+                    + (actions.translations() && !line.translation().isBlank() ? "\n" + line.translation() : ""));
+            row.setPadding(0, dp(10), 0, dp(10));
+            row.setContentDescription(line.text() + "，点击跳转播放");
+            style(row, position == active);
+            return row;
         }
     }
     public void artwork(ArtworkFrame value) {
         edgeColor=value.color();
         if(renderer!=null)renderer.artwork(value);
         // Old-tab fallback header uses the same edge color as the WebView.
-        menuRow.setBackgroundColor(selected!=null && selected.hasSynced()?edgeColor:INK);
+        menuRow.setBackgroundColor(!lines.isEmpty()?edgeColor:INK);
+        updateNavigation();
     }
     public void restartRenderer() { if(renderer!=null)renderer.retry(); }
+    public boolean preparingRenderer() { return renderer!=null && !lines.isEmpty() && renderer.preparing(); }
     public String rendererStatus() {
-        return selected!=null && selected.hasSynced() && renderer!=null && !renderer.available() ? renderer.status():"";
+        return !lines.isEmpty() && renderer!=null && !renderer.available() ? renderer.status():"";
     }
     public void translationChanged() {
         if(renderer!=null)renderer.translation(actions.translations());
-        buildFallback();
+        fallback.notifyDataSetChanged();
     }
     private void updateBody() {
         boolean available=selected!=null;
         content.show(available ? custom : nativeContent);
-        boolean web=available && selected.hasSynced() && renderer!=null && renderer.available();
-        scroll.setVisibility(available && !web ? VISIBLE:GONE);
-        if(renderer!=null){renderer.setVisibility(web?VISIBLE:GONE);renderer.active(available && selected.hasSynced() && isShown() && getWindowVisibility()==VISIBLE);}
-        String notice=available ? rendererStatus() : message;
-        status.setText(notice);
-        status.setVisibility(notice.isBlank() ? GONE:VISIBLE);
+        boolean web=!lines.isEmpty() && renderer!=null && renderer.available();
+        int fallbackVisibility=available && !web ? VISIBLE:GONE;
+        if (scroll.getVisibility() != fallbackVisibility) {
+            scroll.setVisibility(fallbackVisibility);
+            if (fallbackVisibility == VISIBLE) { snap = true; position(positionMs); }
+        }
+        if(renderer!=null)renderer.active(canRender());
+        updateNavigation();
+        // The fallback already shows timed lyrics. Avoid moving the viewport when startup ends.
+        String notice=available ? (preparingRenderer() ? "" : rendererStatus()) : message;
+        if (!android.text.TextUtils.equals(status.getText(),notice)) status.setText(notice);
+        int noticeVisibility=notice.isBlank() ? GONE : VISIBLE;
+        if (status.getVisibility() != noticeVisibility) status.setVisibility(noticeVisibility);
     }
     public void position(long positionMs, boolean playing, float speed, long epoch) {
-        if(renderer!=null && selected!=null && selected.hasSynced()) {
+        this.positionMs = positionMs;
+        if(renderer!=null && !lines.isEmpty()) {
             renderer.sync(positionMs,playing,speed,epoch,actions.offsetMs());
             if(renderer.available())return;
         }
         position(positionMs);
     }
     public void position(long positionMs) {
-        int next = Lrc.activeLine(lines, LyricsOffset.at(positionMs,actions.offsetMs()));
-        if (next == active) return;
-        if (active >= 0 && active < rows.size()) style(rows.get(active), false);
+        this.positionMs = positionMs;
+        if (scroll.getVisibility() != VISIBLE || lines.isEmpty()) return;
+        int next = TimedLyrics.activeLine(lines, LyricsOffset.at(positionMs,actions.offsetMs()));
+        if (next == active && !snap) return;
+        int first = scroll.getFirstVisiblePosition();
+        if (scroll.getChildAt(active-first) instanceof TextView prior) style(prior,false);
         active = next;
-        if (next < 0 || next >= rows.size()) return;
-        TextView row = rows.get(next);
-        style(row, true);
-        if (SystemClock.uptimeMillis() - lastTouch > 3000)
-            scroll.smoothScrollTo(0, Math.max(0, row.getTop() - scroll.getHeight() / 3));
+        if (scroll.getChildAt(next-first) instanceof TextView row) style(row,true);
+        if (snap) align(Math.max(0, next), false);
+        else if (next >= 0 && !manualScroll()) align(next, true);
+        snap = false;
+    }
+    private boolean manualScroll() { return lastTouch != 0 && SystemClock.uptimeMillis() - lastTouch <= 3000; }
+    private void align(int index, boolean animate) {
+        int top = Math.max(0, scroll.getHeight() / 4 - scroll.getPaddingTop());
+        if (animate) scroll.smoothScrollToPositionFromTop(index, top, 220);
+        else scroll.setSelectionFromTop(index, top);
+    }
+    private boolean canRender() {
+        return !lines.isEmpty() && isShown() && getWindowVisibility()==VISIBLE;
+    }
+    private void updateNavigation() {
+        if (navigation==null) return;
+        boolean web = renderer!=null && renderer.available();
+        navigation.update(canRender() && hasWindowFocus(),web ? edgeColor : INK);
+    }
+    private void navigationOverlap(int pixels) {
+        int padding = dp(24)+Math.max(0,pixels);
+        if (scroll.getPaddingBottom()!=padding) scroll.setPadding(dp(24),dp(24),dp(24),padding);
+        if (renderer!=null) renderer.navigationEdge(pixels < 0 ? -1f : pixels/getResources().getDisplayMetrics().density);
     }
     private void style(TextView row, boolean highlighted) {
         row.setTextColor(highlighted ? Color.WHITE : Color.GRAY);
@@ -205,17 +254,24 @@ public final class LyricsPanel extends FrameLayout {
         super.onAttachedToWindow(); updateBody(); post(actions::visible);
     }
     @Override protected void onDetachedFromWindow() {
+        navigation.stop();
         if(renderer!=null)renderer.active(false);
         super.onDetachedFromWindow();
     }
     @Override protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
-        if(renderer!=null)renderer.active(visibility==VISIBLE && isShown() && selected!=null && selected.hasSynced());
+        if(renderer!=null)renderer.active(canRender());
+        updateNavigation();
         if (actions != null && visibility == VISIBLE) post(actions::visible);
+    }
+    @Override public void onWindowFocusChanged(boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        updateNavigation();
     }
     @Override protected void onVisibilityChanged(View changedView,int visibility) {
         super.onVisibilityChanged(changedView,visibility);
-        if(renderer!=null)renderer.active(isShown() && getWindowVisibility()==VISIBLE && selected!=null && selected.hasSynced());
+        if(renderer!=null)renderer.active(canRender());
+        updateNavigation();
         if(actions!=null && isAttachedToWindow())post(actions::visible);
     }
     private TextView text(String value, float size) {

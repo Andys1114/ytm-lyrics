@@ -7,26 +7,27 @@ import java.lang.reflect.Method;
 final class HostPanelFactory {
     static final String ID = "dev.ytmlyrics.lyrics-panel";
     private final ClassLoader loader;
-    HostPanelFactory(ClassLoader loader) { this.loader = loader; }
+    private final HostProfile profile;
+    HostPanelFactory(ClassLoader loader, HostProfile profile) { this.loader = loader; this.profile = profile; }
 
     Object model(String title) throws ReflectiveOperationException {
         // akpi's wire value for WATCH is 1; JADX's enum name is not its obfuscated field name.
-        Object identifier = new Proto("akpj", "a").set("b", 3).set("c", 1).set("d", ID).build();
-        Object text = new Proto("akwe", "a").set("b", 1).set("d", title).build();
-        Object headerContent = new Proto("akpu", "a").set("b", 2).set("e", text).build();
-        Object header = new Proto("akpo", "a").set("b", 138681548).set("c", headerContent).build();
-        Object body = new Proto("akpn", "a").set("b", 49399797).set("c", type("apjo").getField("a").get(null)).build();
-        return new Proto("akpp", "b").set("e", 18).set("f", identifier)
+        Object identifier = new Proto(profile.identifier(), "a").set("b", 3).set("c", 1).set("d", ID).build();
+        Object text = new Proto(profile.text(), "a").set("b", 1).set("d", title).build();
+        Object headerContent = new Proto(profile.headerContent(), "a").set("b", 2).set("e", text).build();
+        Object header = new Proto(profile.headerModel(), "a").set("b", 138681548).set("c", headerContent).build();
+        Object body = new Proto(profile.body(), "a").set("b", 49399797).set("c", type(profile.bodyContent()).getField("a").get(null)).build();
+        return new Proto(profile.model(), "b").set("e", 18).set("f", identifier)
                 .set("g", header).set("h", body).set("m", true).set("D", 95102)
                 .set("A", true).set("B", true)
                 .set("c", 2 | 4 | 128 | 16777216 | 2097152 | 4194304).build();
     }
     Object endpoint() throws ReflectiveOperationException {
-        Object identifier = new Proto("akpj", "a").set("b", 3).set("c", 1).set("d", ID).build();
-        Object show = new Proto("apsq", "a").set("d", 10).set("e", identifier).build();
-        Proto endpoint = new Proto("ajrz", "a");
-        Object extension = type("apsq").getField("b").get(null);
-        Method setExtension = endpoint.builder.getClass().getMethod("e", type("aich"), Object.class);
+        Object identifier = new Proto(profile.identifier(), "a").set("b", 3).set("c", 1).set("d", ID).build();
+        Object show = new Proto(profile.show(), "a").set("d", 10).set("e", identifier).build();
+        Proto endpoint = new Proto(profile.endpoint(), "a");
+        Object extension = type(profile.show()).getField("b").get(null);
+        Method setExtension = endpoint.builder.getClass().getMethod("e", type(profile.extension()), Object.class);
         setExtension.setAccessible(true);
         setExtension.invoke(endpoint.builder, extension, show);
         return endpoint.build();

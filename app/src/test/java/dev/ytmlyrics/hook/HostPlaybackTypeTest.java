@@ -47,7 +47,7 @@ public class HostPlaybackTypeTest {
     }
 
     @Test public void missingPlaybackInformationStaysUnknown() throws Exception {
-        assertEquals(0, HostPlaybackType.wireType(null));
+        assertEquals(0, HostPlaybackType.wireType(null, reader()));
         assertEquals(0, HostPlaybackType.wireType(new QueueItem(null), reader()));
         assertEquals(0, HostPlaybackType.wireType(new QueueItem(new Descriptor(null)), reader()));
     }

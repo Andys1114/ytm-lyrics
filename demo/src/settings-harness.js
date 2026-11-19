@@ -1,4 +1,4 @@
-import {previewState, previewCommand} from './settings-model.js';
+import {previewState, previewCommand, previewVisibleChoices} from './settings-model.js';
 import {offsetWheel} from './settings-offset-wheel.js';
 let state = previewState();
 const $ = id => document.getElementById(id);
@@ -14,7 +14,7 @@ const updateWheel = offsetWheel(sync, $('inline-offset'), {
 window.settingsCommands = [];
 const notice = message => { $('preview-feedback').textContent = message; };
 const refresh = () => {
-  window.YtmSettingsHost.update(state);
+  window.YtmSettingsHost.update({...state,candidates:previewVisibleChoices(state)});
   $('settings').hidden = !state.sheetOpen;
   $('preview-player').dataset.lyrics = state.lyricsVisible ? 'open' : 'closed';
   $('preview-open-lyrics').hidden = state.lyricsVisible;

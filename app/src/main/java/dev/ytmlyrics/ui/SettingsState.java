@@ -11,11 +11,21 @@ import org.json.JSONObject;
 public record SettingsState(Song song, String message, String selectedSource, String quality,
         String rendererError, boolean translation, boolean preload, String preloadLabel,
         int offsetMs, List<Source> sources, String route, String query, boolean busy,
-        boolean bound, List<Choice> candidates) {
+        boolean bound, List<Choice> candidates, Mix mix) {
     public record Source(String id, String name, boolean enabled) { }
     public record Choice(String sourceId, String id, String title, String artist, String album,
             long durationMs, String source, boolean words, boolean translation, boolean selected) { }
+    public record Mix(String primary, String notice, boolean saved) {
+        static final Mix EMPTY = new Mix("", "", false);
+    }
     public SettingsState { sources = List.copyOf(sources); candidates = List.copyOf(candidates); }
+    public SettingsState(Song song, String message, String selectedSource, String quality,
+            String rendererError, boolean translation, boolean preload, String preloadLabel,
+            int offsetMs, List<Source> sources, String route, String query, boolean busy,
+            boolean bound, List<Choice> candidates) {
+        this(song,message,selectedSource,quality,rendererError,translation,preload,preloadLabel,
+                offsetMs,sources,route,query,busy,bound,candidates,Mix.EMPTY);
+    }
     public SettingsState(Song song, String message, String selectedSource, String quality,
             String rendererError, boolean translation, boolean preload, String preloadLabel,
             int offsetMs, List<Source> sources) {
@@ -37,6 +47,7 @@ public record SettingsState(Song song, String message, String selectedSource, St
             return new JSONObject().put("hasSong", song != null)
                     .put("songKey",song==null?"":song.key()).put("route",route).put("query",query)
                     .put("busy",busy).put("bound",bound).put("candidates",choices)
+                    .put("mix",new JSONObject().put("primary",mix.primary()).put("notice",mix.notice()).put("saved",mix.saved()))
                     .put("title", song == null ? "还没有播放歌曲" : song.title())
                     .put("artist", song == null ? "播放后可选择歌词、调整同步" : song.artist())
                     .put("message", message).put("selectedSource", selectedSource).put("quality", quality)

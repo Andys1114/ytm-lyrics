@@ -36,8 +36,11 @@ public final class LyricsJson {
         return List.copyOf(lines);
     }
     public static String payload(Candidate candidate, long serial, boolean translation) {
+        return payload(candidate, candidate.timeline(), serial, translation);
+    }
+    public static String payload(Candidate candidate, List<TimedLyrics.Line> timeline, long serial, boolean translation) {
         try {
-            return new JSONObject().put("serial",serial).put("lines",lines(candidate.timeline())).put("wordTimed",candidate.hasWords())
+            return new JSONObject().put("serial",serial).put("lines",lines(timeline)).put("wordTimed",candidate.hasWords())
                     .put("durationMs",candidate.durationMs()).put("translation",translation).toString();
         } catch (JSONException error) { throw new IllegalArgumentException("歌词显示数据无法编码",error); }
     }

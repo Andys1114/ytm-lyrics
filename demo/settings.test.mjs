@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
-import {LIMIT_MS, STEP_MS, clampOffset, sliderOffset, nudgeOffset, stepByOffset, offsetLabel, offsetAmount, compactOffsetLabel, durationLabel, sameCandidate, previewState, previewCommand} from './src/settings-model.js';
+import {LIMIT_MS, STEP_MS, clampOffset, sliderOffset, nudgeOffset, stepByOffset, offsetLabel, offsetAmount, compactOffsetLabel, durationLabel, sameCandidate, previewState, previewCommand, previewVisibleChoices} from './src/settings-model.js';
 
 assert.equal(LIMIT_MS, 10_000); assert.equal(STEP_MS, 500);
 for(let i = -20; i <= 20; i++) {
@@ -72,11 +72,25 @@ state = previewCommand(state, {action:'choose'}); assert.equal(JSON.stringify(st
 state = previewCommand(state, {action:'clearBinding'}); assert.equal(state.bound,false); assert.equal(state.offsetMs,-100);
 state = previewCommand(state, {action:'search',value:'无结果'}); assert.deepEqual(state.candidates,[]);
 assert.equal(previewCommand(state,{action:'step',value:100,songKey:'old-song'}),state);
+let mix = previewCommand(previewState(), {action:'startMix'});
+assert.ok(previewVisibleChoices(mix).every(c=>c.words));
+mix = previewCommand(mix, {action:'mixPrimary',sourceId:'netease',value:'ne-1'});
+assert.equal(mix.route,'mixDonor');
+assert.ok(previewVisibleChoices(mix).every(c=>c.translation && c.id!=='ne-1'));
+assert.equal(previewCommand(mix,{action:'applyMix',songKey:'old-song',sourceId:'qqmusic',value:'qq-mix'}),mix);
+mix = previewCommand(mix, {action:'applyMix',sourceId:'netease',value:'ne-2'});
+assert.match(mix.mix.notice,/换一个译文/);
+assert.equal(mix.bound,false);
+mix = previewCommand(mix, {action:'applyMix',sourceId:'qqmusic',value:'qq-mix'});
+assert.equal(mix.route,'choose');assert.equal(mix.bound,true);assert.equal(mix.mix.saved,true);
+assert.equal(previewCommand(mix,{action:'startMix'}).route,'mixDonor');
+mix = previewCommand(mix, {action:'removeMix'});
+assert.equal(mix.bound,true);assert.equal(mix.mix.saved,false);
 const root = new URL('../', import.meta.url);
 const html = await readFile(new URL('app/src/main/assets/settings/settings.html', root), 'utf8');
 assert.ok(!html.includes('<mdui-slider'));assert.ok(!html.includes('sync-page'));assert.ok(!html.includes('nav-sync'));
 assert.ok(html.includes('<mdui-text-field')); assert.ok(html.includes('<mdui-list'));
-for(const id of ['choose-page','settings-page','confirm-page']) assert.ok(html.includes(`id="${id}"`));
+for(const id of ['choose-page','settings-page','confirm-page','start-mix','apply-mix','remove-mix']) assert.ok(html.includes(`id="${id}"`));
 assert.ok(html.includes('MDUI 2.1.5'));
 assert.ok(html.includes("connect-src 'none'")); assert.ok(html.includes("font-src 'none'"));
 assert.ok(!/<(?:script|link|img)\b[^>]*(?:src|href)\s*=/i.test(html));

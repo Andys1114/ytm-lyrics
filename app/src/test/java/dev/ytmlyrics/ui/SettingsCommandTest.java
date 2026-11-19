@@ -41,7 +41,8 @@ public class SettingsCommandTest {
     }
     @Test public void delayedSongCommandsCannotEditAnotherSong() throws Exception {
         var song=new dev.ytmlyrics.core.Song("id","Song","Artist","Album",180000);
-        for(String action:new String[]{"offset","step","search","select","clearBinding","confirmClear"}) {
+        for(String action:new String[]{"offset","step","search","select","clearBinding","confirmClear",
+                "startMix","mixMain","mixPrimary","applyMix","removeMix"}) {
             var json=new org.json.JSONObject().put("action",action).put("songKey",song.key())
                     .put("sourceId","netease").put("value",action.equals("offset")||action.equals("step")?100:"query-or-id");
             var command=SettingsCommand.parse(json.toString());assertTrue(command.appliesTo(song));
@@ -50,5 +51,14 @@ public class SettingsCommandTest {
         }
         assertFalse(SettingsCommand.parse("{\"action\":\"offset\",\"value\":100}").appliesTo(song));
         assertTrue(SettingsCommand.parse("{\"action\":\"settings\"}").appliesTo(null));
+    }
+    @Test public void mixActionsRequireRealCandidateIdentities() {
+        var command = SettingsCommand.parse("{\"action\":\"applyMix\",\"sourceId\":\"qqmusic\",\"value\":\"123\",\"songKey\":\"today\"}");
+        assertEquals("qqmusic",command.sourceId());
+        assertEquals("123",command.text());
+        for (String invalid: new String[]{"{\"action\":\"mixPrimary\",\"sourceId\":\"netease\"}",
+                "{\"action\":\"applyMix\",\"sourceId\":\"../bad\",\"value\":\"123\"}"}) {
+            assertThrows(IllegalArgumentException.class,()->SettingsCommand.parse(invalid));
+        }
     }
 }

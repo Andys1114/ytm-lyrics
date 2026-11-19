@@ -72,7 +72,7 @@ chmod +x gradlew
 ## 调试与发布签名
 
 > [!IMPORTANT]
-> 公开发布使用包名 `io.github.andys1114.ytmlyrics`。后续覆盖更新需保持包名和签名一致。歌词绑定、设置和偏移保存在 YouTube Music 的数据中。
+> Debug 与 Release 都使用包名 `io.github.andys1114.ytmlyrics`，手机上不会出现两个同包名模块。覆盖安装要求签名一致。歌词绑定、设置和偏移保存在 YouTube Music 的数据中。
 
 ### 密钥加载优先级
 
@@ -84,10 +84,20 @@ chmod +x gradlew
    - 若本地没有 `.tooling/debug.keystore`（如全新的 Git Clone 或 GitHub CI 运行环境），构建系统自动使用 Android SDK 默认的标准 debug 签名。
    - 标准调试签名仅用于开发验证。
 
-目录版用 `.\build.ps1 -Catalog` 生成未签名 APK，随后使用专用发布密钥签名。见[模块目录发布流程](publishing.md#构建并签名目录版)。
+目录版用 `.\build.ps1 -Catalog` 生成未签名的 Release APK，随后使用专用发布密钥签名。见[模块目录发布流程](publishing.md#构建并签名目录版)。Release 不启动诊断文件记录。
 
 > [!WARNING]
 > 切勿为了解决“签名不匹配”而清除 YouTube Music 的应用数据或卸载宿主应用！清除数据会导致所有已保存的手动歌词绑定、来源排序与本曲偏移全部丢失。维护者应妥善备份并使用原始专用密钥重新编译。
+
+---
+
+## 歌词入口无效时：用 Debug 采集日志
+
+Debug 构建会自动保存诊断日志，不需要打开歌词页或设置开关。已在手机上安装目录版时，用 `.\build.ps1 -Unsigned` 生成未签名的 Debug APK，再使用原发布密钥签名后覆盖。已在使用同包名、同调试签名的 Debug 构建时，直接用 `.\build.ps1` 构建。Debug 仅供本机诊断，不作为 Release 上传。
+
+在 LSPosed 确认作用域包含 YouTube Music，**强行停止再打开 YouTube Music**，复现一次问题。从系统文件管理器的 **下载 → YTM Lyrics** 取最新的 `ytm-lyrics-diagnostic-*.txt`。即使识别不到播放器接口、歌词页打不开，启动探测也会写入文件。若没有生成文件，在 LSPosed 日志中查找 `YtmLyrics`：可区分没有注入和诊断文件写入失败。
+
+每次宿主进程启动新建一份日志，最多保留最近三份，每份上限 128 KiB。记录宿主版本、Hook 结果、歌词入口事件和自动查询结果分类；不写入歌词、歌名、搜索词或异常消息，不自动上传。排查完成后覆盖回 Release；已有文件可在下载目录手动删除。
 
 ---
 

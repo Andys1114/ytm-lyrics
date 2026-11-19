@@ -3,6 +3,8 @@ package dev.ytmlyrics.source;
 import dev.ytmlyrics.core.Candidate;
 import dev.ytmlyrics.core.LyricsSource;
 import dev.ytmlyrics.core.Song;
+import dev.ytmlyrics.core.TimedLyrics;
+import dev.ytmlyrics.core.TranslationSupplement;
 import org.junit.Test;
 import java.util.List;
 import static org.junit.Assert.*;
@@ -69,5 +71,34 @@ public class PersistenceTest {
         assertNull(new BindingStore(preferences).get(song));
         assertFalse(preferences.contains("binding:one"));
         assertFalse(preferences.getBoolean("enabled:a", true));
+    }
+    @Test public void manualMixRestoresBothChoicesAndRemovingItKeepsTheOriginalBinding() {
+        var prefs=new MemoryPreferences();
+        var song=new Song("mix","Song","Artist","Album",10000);
+        var other=new Song("other","Song","Artist","Album",10000);
+        var original=new TimedLyrics.Line(1000,1500,"原文","旧译",
+                List.of(new TimedLyrics.Word(1000,1400,"原文")));
+        var translation=new TimedLyrics.Line(1100,1600,"原文","新译",List.of());
+        var primary=new Candidate("qqmusic","7","Song","Artist","Album",10000,null,null,false,List.of(original),"");
+        var donor=new Candidate("netease","8","Song","Artist","Album",10000,null,null,false,List.of(translation),"");
+        new BindingStore(prefs).putMix(song,primary,donor,TranslationSupplement.manual(primary,donor));
+        var reopened=new BindingStore(prefs);
+        var saved=reopened.getMix(song,reopened.get(song));
+        assertEquals("7",saved.primary().id());
+        assertEquals("8",saved.donor().id());
+        assertEquals("netease",saved.selection().translationSourceId());
+        assertEquals("新译",saved.selection().timeline().get(0).translation());
+        assertEquals(original.words(),saved.selection().timeline().get(0).words());
+        assertFalse(reopened.hasMix(other));
+        reopened.removeMix(song);
+        assertFalse(reopened.hasMix(song));
+        assertEquals("旧译",reopened.get(song).timeline().get(0).translation());
+        reopened.putMix(song,primary,donor,TranslationSupplement.manual(primary,donor));
+        reopened.put(song,primary);
+        assertFalse(reopened.hasMix(song));
+        reopened.putMix(song,primary,donor,TranslationSupplement.manual(primary,donor));
+        reopened.remove(song);
+        assertFalse(reopened.has(song));
+        assertFalse(reopened.hasMix(song));
     }
 }

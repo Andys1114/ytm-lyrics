@@ -9,8 +9,10 @@
 #ambient::before{content:"";position:absolute;inset:-48px;background-image:var(--album-image,none);background-size:cover;background-position:center;filter:blur(42px);opacity:.6}
 #ambient canvas{position:absolute;width:100%;height:100%;inset:0}
 #ambient[data-state="fallback"] canvas{display:none}
-#ambient::after{content:"";position:absolute;inset:0;background:linear-gradient(var(--album-edge),transparent 26%),linear-gradient(#0003,#0005);pointer-events:none}
-#lyrics{position:relative;height:100%;width:100%;mask-image:linear-gradient(transparent,#000 7%,#000 90%,transparent);-webkit-mask-image:linear-gradient(transparent,#000 7%,#000 90%,transparent)}
+#ambient::after{content:"";position:absolute;inset:0;background:linear-gradient(transparent calc(84% - var(--navigation-overlap,0px)),var(--navigation-color,transparent) calc(100% - var(--navigation-overlap,0px))),linear-gradient(var(--album-edge),transparent 26%),linear-gradient(#0003,#0005);pointer-events:none}
+:root[data-navigation-edge]{--navigation-color:var(--album-edge)}
+#lyrics{position:relative;height:calc(100% - var(--navigation-overlap,0px));width:100%;mask-image:linear-gradient(transparent,#000 7%,#000 90%,transparent);-webkit-mask-image:linear-gradient(transparent,#000 7%,#000 90%,transparent)}
+#lyrics.placing *{transition:none!important}
 .amll-lyric-player,.amll-lyric-player.dom{--amll-lp-font-size:clamp(27px,7.2vw,38px);--amll-lp-color:#fff8f1;--amll-lp-line-width-aspect:1;--amll-lp-line-padding-x:.65em;font-weight:750;letter-spacing:-.6px}
 .amll-lyric-player [class*="_lyricSubLine"]{font-size:max(18px,.62em);font-weight:450;line-height:1.5;letter-spacing:0}
 .amll-lyric-player .FmKaba_lyricLine.FmKaba_active > .FmKaba_lyricSubLine{opacity:1;transition:opacity .16s ease-out}

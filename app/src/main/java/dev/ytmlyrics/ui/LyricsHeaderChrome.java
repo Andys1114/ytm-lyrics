@@ -6,14 +6,23 @@ import android.graphics.drawable.RippleDrawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
+import dev.ytmlyrics.hook.HostResources;
 import java.util.ArrayList;
 import java.util.List;
 
 /** The verified 9.41.52 shell is wider than vly.F: the close button is its sibling. */
 @android.annotation.SuppressLint("ResourceType")
 public final class LyricsHeaderChrome {
-    private static final int HEADER_SLOT = 0x7f0b08b0, CLOSE = 0x7f0b026a;
-    private static final int HEADER_WRAPPER = 0x7f0b08b2, HEADER_CONTAINER = 0x7f0b05a2, BORDER = 0x7f0b08b1;
+    record Ids(int slot, int close, int wrapper, int container, int border) {
+        static Ids from(View view) {
+            var context = view.getContext();
+            return new Ids(HostResources.id(context,"id","panel_header"),
+                    HostResources.id(context,"id","close_button"),
+                    HostResources.id(context,"id","panel_header_wrapper"),
+                    HostResources.id(context,"id","header_container"),
+                    HostResources.id(context,"id","panel_header_bottom_border"));
+        }
+    }
     interface Tree<V> {
         V parent(V view);
         int id(V view);
@@ -46,7 +55,7 @@ public final class LyricsHeaderChrome {
     public void paint(List<View> headers, int color) {
         var targets = new ArrayList<HeaderSurface.Target<View>>();
         for (View title : headers) {
-            var shell = locate(title, VIEWS);
+            var shell = locate(title, VIEWS, Ids.from(title));
             if (shell == null) continue;
             targets.add(new HeaderSurface.Target<>(shell.surface(), HeaderSurface.Style.SURFACE));
             targets.add(new HeaderSurface.Target<>(shell.holder(), HeaderSurface.Style.CLEAR));
@@ -59,20 +68,21 @@ public final class LyricsHeaderChrome {
 
     public boolean restore(View view) { return surface.restore(view); }
 
-    static <V> Shell<V> locate(V title, Tree<V> tree) {
+    static <V> Shell<V> locate(V title, Tree<V> tree, Ids ids) {
+        if (ids.slot() == 0 || ids.close() == 0 || ids.wrapper() == 0 || ids.container() == 0) return null;
         V slot = tree.parent(title);
-        if (slot == null || tree.id(slot) != HEADER_SLOT) return null;
+        if (slot == null || tree.id(slot) != ids.slot()) return null;
         V row = tree.parent(slot);
         if (row == null) return null;
-        V close = tree.find(row, CLOSE);
+        V close = tree.find(row, ids.close());
         if (close == null || !tree.icon(close) || tree.parent(close) != row) return null;
         V holder = tree.parent(row);
         V wrapper = holder == null ? null : tree.parent(holder);
-        if (wrapper == null || tree.id(wrapper) != HEADER_WRAPPER) return null;
+        if (wrapper == null || tree.id(wrapper) != ids.wrapper()) return null;
         V column = tree.parent(wrapper);
         V surface = column == null ? null : tree.parent(column);
-        if (surface == null || tree.id(surface) != HEADER_CONTAINER) return null;
-        V border = tree.find(column, BORDER);
+        if (surface == null || tree.id(surface) != ids.container()) return null;
+        V border = ids.border() == 0 ? null : tree.find(column, ids.border());
         return new Shell<>(surface, holder, close, border != null && tree.parent(border) == column ? border : null);
     }
 

@@ -11,12 +11,12 @@ public class QueueItemDecoderTest {
         public String g(){return "Artist";}
     }
     @Test public void readsFixedHostContractWithoutInventingDurationOrUsingEphemeralQueueId() throws Exception {
-        var song=QueueItemDecoder.read(new QueueItem());
+        var song=QueueItemDecoder.read(new QueueItem(), null);
         assertEquals("video-id",song.id());assertEquals("Song",song.title());assertEquals("Artist",song.artist());
         assertEquals(0,song.durationMs());assertEquals("",song.album());
         assertEquals(Song.PlaybackType.UNKNOWN,song.playbackType());
     }
     @Test public void incompleteMetadataIsSkipped() throws Exception {
-        assertNull(QueueItemDecoder.read(new QueueItem(){@Override public String g(){return null;}}));
+        assertNull(QueueItemDecoder.read(new QueueItem(){@Override public String g(){return null;}}, null));
     }
 }

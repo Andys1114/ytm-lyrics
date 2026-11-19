@@ -10,8 +10,11 @@ public record SettingsCommand(String action, String sourceId, int offsetMs, bool
     // Earlier local documents use 100ms messages; retain their meaning alongside the new 500ms UI.
     private static final int COMMAND_QUANTUM_MS=100;
     public boolean appliesTo(dev.ytmlyrics.core.Song song) {
-        return !java.util.List.of("select","search","offset","step","clearBinding","confirmClear").contains(action)
-                || (song!=null && song.key().equals(songKey));
+        return switch (action) {
+            case "select","search","offset","step","clearBinding","confirmClear",
+                    "startMix","mixMain","mixPrimary","applyMix","removeMix" -> song!=null && song.key().equals(songKey);
+            default -> true;
+        };
     }
     public static SettingsCommand parse(String encoded) {
         if (encoded == null || encoded.length() > 4096) throw new IllegalArgumentException("Invalid settings command");
@@ -25,14 +28,15 @@ public record SettingsCommand(String action, String sourceId, int offsetMs, bool
             String text = "";
             if (songKey.length() > 1024) throw new IllegalArgumentException("Invalid song identity");
             switch (action) {
-                case "close", "choose", "sync", "settings", "retry", "confirmClear", "clearBinding" -> { }
+                case "close", "choose", "sync", "settings", "retry", "confirmClear", "clearBinding",
+                        "startMix", "mixMain", "removeMix" -> { }
                 case "search" -> {
                     Object raw = value.get("value");
                     if (!(raw instanceof String query) || query.isBlank() || query.length() > 256)
                         throw new IllegalArgumentException("Invalid query");
                     text = query.strip();
                 }
-                case "select" -> {
+                case "select", "mixPrimary", "applyMix" -> {
                     source = value.getString("sourceId");
                     Object raw = value.get("value");
                     if (!source.matches("[a-zA-Z0-9_-]{1,128}") || !(raw instanceof String id) || id.isBlank() || id.length() > 512)

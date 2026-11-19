@@ -27,7 +27,7 @@
 ## 离线组件与生命周期
 
 - MDUI 2.1.5 的 Button、ButtonIcon、Switch、TextField、List 和 ListItem 固定在 lockfile，完整许可内嵌并保存在 APK `assets/third_party/SETTINGS-NOTICES.txt`。不加载宿主 AndroidX 或 Material 资源。
-- 同一 Activity 内只加载一次本地页面。歌词页挂载后延迟 600ms 预热；关闭／切歌仅收起并暂停，重开不重新导航或创建 WebView。Activity 销毁或渲染故障才释放，其他 Activity 不复用旧窗口。
+- 同一 Activity 内只加载一次本地页面。歌词页挂载 1.2 秒后，若逐字页没有在准备首帧，则后台预热设置页；否则等打开设置时再加载，避免两个 WebView 同时初始化。关闭／切歌仅收起并暂停，重开不重新导航或创建 WebView。Activity 销毁或渲染故障才释放，其他 Activity 不复用旧窗口。
 - 偏移滚轮锚定原生标题栏的胶囊，不参与正文布局。拨过一档有轻触反馈，支持键盘方向键和系统无障碍调节；不创建 WebView，不依赖宿主 Material 主题。`SyncExpansion` 只记录滚轮所属歌曲，偏移仍经原生端即时写入原 `OffsetStore`；切歌会取消未结束的手势。
 - 归零使用 Google Material Icons 官方 `replay` 24px 素材；预览内嵌原始 SVG，原生端使用等价填充路径。原始素材与来源记录在 `demo/vendor/material-icons/`，许可与归属见第三方声明。
 - `SettingsState` 传状态快照；`SettingsCommand` 限定操作类型、搜索长度、来源／候选 ID、整数偏移与歌曲身份。候选按来源 + 歌曲 ID 选择，不依赖列表下标；快速微调由原生端顺序累计。

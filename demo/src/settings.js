@@ -4,12 +4,13 @@ import 'mdui/components/switch.js';
 import 'mdui/components/text-field.js';
 import 'mdui/components/list.js';
 import 'mdui/components/list-item.js';
-import {durationLabel} from './settings-model.js';
+import {durationLabel, sameCandidate} from './settings-model.js';
 
 const $ = id => document.getElementById(id);
 let state;
 let lastSong, lastRoute, candidateSignature = '';
 let sourceOrder = '';
+let donorChoice = null;
 const bridge = command => window.YtmSettingsBridge?.command(JSON.stringify({...command, songKey: state?.songKey ?? ''}));
 const action = (name, value) => bridge({action: name, ...(value === undefined ? {} : {value})});
 const text = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value; };
@@ -62,15 +63,17 @@ function renderSources() {
   }
 }
 function renderCandidates() {
-  const signature = JSON.stringify([state.songKey, state.candidates, state.busy]);
+  const signature = JSON.stringify([state.songKey, state.route, state.candidates, state.busy, donorChoice]);
   if (signature === candidateSignature) return;
   candidateSignature = signature;
   const list = $('candidates'); list.replaceChildren();
   for (const candidate of state.candidates ?? []) {
     const row = document.createElement('mdui-list-item'); row.className = 'candidate';
-    row.active = candidate.selected; row.disabled = state.busy;
+    const donorStep = state.route === 'mixDonor';
+    const active = donorStep ? sameCandidate(candidate, donorChoice) : candidate.selected;
+    row.active = active; row.disabled = state.busy;
     row.setAttribute('role', 'button'); row.tabIndex = 0;
-    row.setAttribute('aria-pressed', String(candidate.selected));
+    row.setAttribute('aria-pressed', String(active));
     row.setAttribute('aria-disabled', String(state.busy));
     row.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); row.click(); } });
     const content = document.createElement('div'); content.slot = 'custom'; content.className = 'candidate-copy';
@@ -81,34 +84,66 @@ function renderCandidates() {
     for (const value of [candidate.source, durationLabel(candidate.durationMs), candidate.words ? '逐字' : '逐行', ...(candidate.translation ? ['译文'] : [])]) {
       const chip = document.createElement('span'); chip.textContent = value; meta.append(chip);
     }
-    if (candidate.selected) { const check = document.createElement('span'); check.className = 'selected-label'; check.textContent = '正在使用'; content.append(check); }
+    if (active) { const check = document.createElement('span'); check.className = 'selected-label'; check.textContent = donorStep ? '已选译文' : '正在使用'; content.append(check); }
     content.append(title, artist, album, meta); row.append(content);
-    row.addEventListener('click', () => { if (!state.busy) bridge({action: 'select', sourceId: candidate.sourceId, value: candidate.id}); });
+    row.addEventListener('click', () => {
+      if (state.busy) return;
+      if (donorStep) {
+        const index = Array.prototype.indexOf.call(list.children, row);
+        donorChoice = {sourceId: candidate.sourceId, id: candidate.id};
+        renderCandidates(); $('apply-mix').disabled = false;
+        list.children[index]?.focus({preventScroll:true});
+      } else bridge({action: state.route === 'mixMain' ? 'mixPrimary' : 'select', sourceId: candidate.sourceId, value: candidate.id});
+    });
     list.append(row);
   }
 }
 function update(next) {
   state = next;
-  const route = ['choose', 'confirmClear'].includes(next.route) ? next.route : 'settings';
+  const route = ['choose', 'confirmClear', 'mixMain', 'mixDonor'].includes(next.route) ? next.route : 'settings';
+  const mainStep = route === 'mixMain', donorStep = route === 'mixDonor', mixing = mainStep || donorStep;
+  if (route !== lastRoute || next.songKey !== lastSong || !(next.candidates ?? []).some(c => sameCandidate(c,donorChoice))) donorChoice = null;
   $('settings').dataset.route = route;
-  text('sheet-title', {choose: '选择歌词', settings: '歌词设置', confirmClear: '清除选择'}[route]);
-  for (const name of ['choose', 'settings', 'confirm']) $(name + '-page').hidden = (name === 'confirm' ? route !== 'confirmClear' : route !== name);
+  text('sheet-title', mixing ? '手动拼接' : {choose: '选择歌词', settings: '歌词设置', confirmClear: '清除选择'}[route]);
+  $('choose-page').hidden = route !== 'choose' && !mixing;
+  $('settings-page').hidden = route !== 'settings';
+  $('confirm-page').hidden = route !== 'confirmClear';
   for (const name of ['choose', 'settings']) {
-    $('nav-' + name).variant = route === name || (name === 'choose' && route === 'confirmClear') ? 'tonal' : 'text';
-    $('nav-' + name).setAttribute('aria-current', route === name ? 'page' : 'false');
+    const active = route === name || (name === 'choose' && (mixing || route === 'confirmClear'));
+    $('nav-' + name).variant = active ? 'tonal' : 'text';
+    $('nav-' + name).setAttribute('aria-current', active ? 'page' : 'false');
   }
   if (lastSong !== next.songKey) { $('query').value = next.query ?? ''; lastSong = next.songKey; }
   if (lastRoute !== route) { document.querySelector('.content').scrollTop = 0; lastRoute = route; }
   $('query').disabled = !next.hasSong;
   $('search').disabled = !next.hasSong || next.busy;
   $('search').loading = next.busy;
+  $('mix-entry').hidden = route !== 'choose' || !next.hasSong;
+  $('start-mix').disabled = next.busy;
+  text('start-mix',next.mix?.saved ? '重新拼接' : '手动拼接');
+  $('remove-mix').hidden = !next.mix?.saved;
+  $('remove-mix').disabled = next.busy;
+  $('mix-original').hidden = !donorStep;
+  text('mix-main-label', next.mix?.primary ?? '');
+  $('mix-footer').hidden = !donorStep;
+  $('apply-mix').disabled = !donorChoice || next.busy;
+  $('apply-mix').loading = Boolean(donorStep && next.busy && next.mix?.notice);
+  $('change-mix-main').disabled = next.busy;
+  $('mix-notice').hidden = !mixing || !next.mix?.notice;
+  text('mix-notice',next.mix?.notice ?? '');
+  text('result-title', mainStep ? '选逐字原文' : donorStep ? '选译文版本' : '歌词版本');
   text('result-count', next.busy ? '查询中…' : `${next.candidates?.length ?? 0} 个版本`);
-  text('search-note', next.busy ? '正在查询已启用的来源…' : '按匹配度排列，点选后记住本曲。');
+  text('search-note', mainStep ? '保留这份歌词的原文和逐字时间。'
+    : donorStep ? '采用能对齐的译文。对不上的行保留原译文。'
+    : next.busy ? '正在查询已启用的来源…' : '按匹配度排列，点选后记住本曲。');
   $('empty-results').hidden = Boolean(next.candidates?.length);
-  text('empty-title', next.busy ? '正在寻找可同步的歌词' : next.hasSong ? '还没有可用的歌词' : '请先播放一首歌');
-  text('empty-help', next.busy ? '查询完成后，版本会显示在这里。' : '换一个歌名或歌手搜索，只显示可同步的版本。');
-  $('clear-binding').hidden = !next.bound;
-  text('saved-note', route === 'choose' ? '只显示逐字或逐行歌词' : route === 'confirmClear' ? '' : '更改即时保存');
+  text('empty-title', next.busy ? '正在寻找可同步的歌词' : mainStep ? '还没有逐字版本'
+    : donorStep ? '还没有其他含译文的版本' : next.hasSong ? '还没有可用的歌词' : '请先播放一首歌');
+  text('empty-help', next.busy ? '查询完成后，版本会显示在这里。'
+    : mixing ? '可搜索同一录音的歌名或歌手。' : '换一个歌名或歌手搜索，只显示可同步的版本。');
+  $('clear-binding').hidden = route !== 'choose' || !next.bound;
+  text('saved-note', route === 'choose' ? (next.mix?.saved ? '已记住本曲的手动拼接' : '只显示逐字或逐行歌词')
+    : route === 'settings' ? '更改即时保存' : '');
   renderCandidates();
   text('song-title', next.title); text('song-artist', next.artist);
   const notice = next.busy || (route === 'choose' && !next.candidates?.length) || /失败|正在|没有|不可用|错误/.test(next.message);
@@ -122,13 +157,19 @@ function update(next) {
 }
 $('close').addEventListener('click', () => action('close'));
 for (const name of ['choose', 'settings']) $('nav-' + name).addEventListener('click', () => action(name));
-const search = () => { const value = $('query').value.trim(); if (value && !state.busy) action('search', value); else if (!value) { $('query').setCustomValidity('请输入歌名或歌手'); $('query').reportValidity(); } };
+const search = () => { const value = $('query').value.trim(); if (value && !state.busy) { donorChoice=null; action('search', value); } else if (!value) { $('query').setCustomValidity('请输入歌名或歌手'); $('query').reportValidity(); } };
 $('search').addEventListener('click', search);
 $('query').addEventListener('input', () => $('query').setCustomValidity(''));
 $('query').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); search(); } });
 $('clear-binding').addEventListener('click', () => action('confirmClear'));
 $('confirm-clear').addEventListener('click', () => action('clearBinding'));
 $('cancel-clear').addEventListener('click', () => action('choose'));
+$('start-mix').addEventListener('click', () => action('startMix'));
+$('remove-mix').addEventListener('click', () => action('removeMix'));
+$('change-mix-main').addEventListener('click', () => action('mixMain'));
+$('apply-mix').addEventListener('click', () => {
+  if (donorChoice && !state.busy) bridge({action:'applyMix',sourceId:donorChoice.sourceId,value:donorChoice.id});
+});
 $('retry').addEventListener('click', () => action('retry'));
 $('translation').addEventListener('change', () => action('translation', $('translation').checked));
 $('preload').addEventListener('change', () => action('preload', $('preload').checked));

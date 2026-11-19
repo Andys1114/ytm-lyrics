@@ -24,7 +24,8 @@ const options = {
   }]
 };
 const result = await build(options);
-const hostResult = await build({...options,entryPoints:['src/host-renderer.js']});
+const hostResult = await build({...options,entryPoints:['src/host-renderer.js'], minify:true,
+  define:{'process.env.NODE_ENV':'"production"'}});
 const css = await transform(await read('node_modules/@applemusic-like-lyrics/core/dist/style.css'), {
   loader: 'css', target: 'chrome105', supported: {'nesting': false}, legalComments: 'inline'
 });
@@ -75,7 +76,8 @@ await mkdir(path.join(root, 'licenses'), {recursive: true});
 await writeFile(path.join(root, 'licenses/THIRD_PARTY.txt'), notices);
 const hostHtml = (await read('src/host.template.html'))
   .replace('/* __AMLL_CSS__ */',() => css.code)
-  .replace('/* __AMLL_BUNDLE__ */',() => hostResult.outputFiles[0].text.replaceAll('</script','<\\/script'));
+  .replace('/* __AMLL_BUNDLE__ */',() => hostResult.outputFiles[0].text
+    .replace(/^[ \t]+$/gm,'').replaceAll('</script','<\\/script'));
 const assets = path.resolve(root,'../app/src/main/assets');
 await mkdir(path.join(assets,'amll'),{recursive:true});
 await mkdir(path.join(assets,'third_party'),{recursive:true});

@@ -14,23 +14,25 @@ import io.github.libxposed.api.XposedModule;
 import java.util.function.Predicate;
 
 /** Use the host's active text color for the lyric label/icon, never for its pill background. */
-@android.annotation.SuppressLint("ResourceType") // ytTextPrimary in the pinned host APK.
 final class LyricsActionAppearance {
-    static void install(XposedModule api,ClassLoader loader,Predicate<View> matches) throws ReflectiveOperationException {
+    static void install(XposedModule api,ClassLoader loader,HostProfile profile,Predicate<View> matches) throws ReflectiveOperationException {
         var scope=new ActionDrawScope();
         Class<?> host=Class.forName("com.facebook.litho.ComponentHost",false,loader);
         api.hook(host.getDeclaredMethod("dispatchDraw",Canvas.class)).intercept(chain->{
             View view=(View)chain.getThisObject();
             Integer color=null;
             if(matches.test(view)) {
-                var values=view.getContext().obtainStyledAttributes(new int[]{0x7f0409ad});
-                try{color=values.getColor(0,Color.WHITE);}finally{values.recycle();}
+                int attr=HostResources.id(view.getContext(),"attr","ytTextPrimary");
+                if(attr!=0) {
+                    var values=view.getContext().obtainStyledAttributes(new int[]{attr});
+                    try{color=values.getColor(0,Color.WHITE);}finally{values.recycle();}
+                }
             }
             return scope.draw(color,chain::proceed);
         });
-        // fsd is this APK's Litho TextDrawable (Layout + TextContent); its setColorFilter
+        // The host's Litho TextDrawable (Layout + TextContent) has a setColorFilter that
         // is a no-op. Tint its isolated draw, not the pooled drawable or cached TextPaint.
-        for(Class<?> leaf:new Class<?>[]{Class.forName("fsd",false,loader),VectorDrawable.class,BitmapDrawable.class}) {
+        for(Class<?> leaf:new Class<?>[]{profile.type(loader, profile.textDrawable()),VectorDrawable.class,BitmapDrawable.class}) {
             api.hook(leaf.getDeclaredMethod("draw",Canvas.class)).intercept(chain->{
                 Integer color=scope.color();
                 if(color==null)return chain.proceed();

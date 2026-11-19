@@ -10,6 +10,7 @@ import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import dev.ytmlyrics.hook.HostResources;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,7 +20,6 @@ import java.util.function.Predicate;
 /** Mounts a toolbar in the host's existing weighted center column, not its title constraints. */
 @android.annotation.SuppressLint("ResourceType") // Fixed YTM 9.41.52 IDs.
 public final class LyricsHeaderActions {
-    private static final int TITLE_ROW = 0x7f0b05d0;
     private final WeakHashMap<View, Mount> mounts = new WeakHashMap<>();
 
     private record Toolbar(WeakReference<FrameLayout> frame, WeakReference<View> center,
@@ -90,10 +90,12 @@ public final class LyricsHeaderActions {
     }
 
     private static Toolbar insert(View root, TextView title, CharSequence fallbackTitle, LyricsPanel.Actions actions) {
+        int titleRow = HostResources.id(root.getContext(), "id", "horizontal_title_row");
+        if (titleRow == 0) return null;
         View center = title;
-        while (center.getParent() instanceof View parent && parent.getId() != TITLE_ROW && parent != root) center = parent;
-        if (!(center.getParent() instanceof LinearLayout row) || row.getId() != TITLE_ROW
-                || row.getOrientation() != LinearLayout.HORIZONTAL || root.findViewById(TITLE_ROW) != row
+        while (center.getParent() instanceof View parent && parent.getId() != titleRow && parent != root) center = parent;
+        if (!(center.getParent() instanceof LinearLayout row) || row.getId() != titleRow
+                || row.getOrientation() != LinearLayout.HORIZONTAL || root.findViewById(titleRow) != row
                 || !(center.getLayoutParams() instanceof LinearLayout.LayoutParams hostParams)
                 || hostParams.width != 0 || hostParams.weight <= 0) return null;
 

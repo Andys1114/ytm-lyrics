@@ -26,6 +26,7 @@ import dev.ytmlyrics.core.Candidate;
 import dev.ytmlyrics.core.LyricsSource;
 import dev.ytmlyrics.core.LyricsResults;
 import dev.ytmlyrics.core.Resolver;
+import dev.ytmlyrics.core.TranslationSupplement;
 import dev.ytmlyrics.core.SearchQuery;
 import dev.ytmlyrics.core.Song;
 import dev.ytmlyrics.core.QueuePlan;
@@ -72,6 +73,9 @@ final class LyricsRuntime implements LyricsPanel.Actions {
     });
     private Song song;
     private Candidate selected;
+    private Candidate mixPrimary;
+    private BindingStore.Mix savedMix;
+    private String mixNotice="";
     private List<Candidate> candidates = List.of();
     private boolean manualResults;
     private String resultQuery="";
@@ -109,7 +113,14 @@ final class LyricsRuntime implements LyricsPanel.Actions {
             if (visible) main.postDelayed(this, 150);
         }
     };
-    LyricsRuntime(Logger logger, String moduleApk) { this.logger = logger; this.moduleApk = moduleApk; }
+    private final DiagnosticJournal diagnostics;
+
+    LyricsRuntime(Logger logger, String moduleApk, DiagnosticJournal diagnostics) {
+        this.logger = logger; this.moduleApk = moduleApk; this.diagnostics = diagnostics;
+    }
+    private void lookupDiagnostic(String outcome) {
+        if (diagnostics != null) diagnostics.event(DiagnosticJournal.Event.LOOKUP_RESULT, outcome, null);
+    }
 
     LyricsPanel attach(ViewGroup root) {
         if (!(root instanceof FrameLayout)) {
@@ -139,9 +150,9 @@ final class LyricsRuntime implements LyricsPanel.Actions {
         panel.position(position(),isPlaying(),speed(),playbackEpoch);
         lookup(false);
         startTicker();
-        // Delay warming until after the lyric surface's first frame. Never show a window here.
+        // Don't start a second WebView while the first lyric frame is still being composed.
         panel.postDelayed(()->{if(panel.isAttachedToWindow() && panel.isShown() && panel.getWindowVisibility()==View.VISIBLE
-                && liveActivity(panel.getContext()))prepareSettings(panel.getContext());},600);
+                && !panel.preparingRenderer() && liveActivity(panel.getContext()))prepareSettings(panel.getContext());},1200);
         return panel;
     }
     void loadingChanged(ViewGroup root) {
@@ -222,6 +233,7 @@ final class LyricsRuntime implements LyricsPanel.Actions {
                 updateArtwork(null,null);
                 closeSettings();lyricAdvanceMs=0;
                 generation.incrementAndGet(); song = null; selected = null; candidates = List.of(); requestedKey = null;
+                savedMix=null; clearMixDraft();
                 playback = null;foreground(false); message = "当前没有歌曲信息"; render(); return;
             }
             controller = session.getController();
@@ -242,6 +254,7 @@ final class LyricsRuntime implements LyricsPanel.Actions {
             if (changed) {
                 closeSettings();searchQuery="";lyricAdvanceMs=offsets==null?0:offsets.get(next);
                 generation.incrementAndGet(); selected = null; candidates = List.of(); requestedKey = null;
+                savedMix=null; clearMixDraft();
                 playback = controller.getPlaybackState(); playbackEpoch++;
                 message = "正在查询歌词…"; render();
             }
@@ -324,12 +337,27 @@ final class LyricsRuntime implements LyricsPanel.Actions {
         long token = generation.incrementAndGet();
         foregroundBusy=false;
         selected = null; candidates = List.of();manualResults=false;resultQuery="";
+        savedMix=null; clearMixDraft();
         List<LyricsSource> enabled = sources.enabled();
         Candidate binding = bindings.get(song);
         if (binding != null && (!skipPlainBinding || binding.hasSynced())
                 && enabled.stream().anyMatch(s -> s.id().equals(binding.sourceId()))) {
             LyricsSource provider = sources.provider(binding.sourceId());
             if(binding.hasSynced()) {
+                lookupDiagnostic("saved-binding");
+                savedMix=bindings.getMix(requestSong,binding);
+                if (savedMix!=null) {
+                    var mix=savedMix;
+                    boolean donorEnabled=sources.isEnabled(mix.donor().sourceId());
+                    selected=donorEnabled?mix.selection():binding;
+                    message=label(selected)+(donorEnabled ? " · 已记住手动拼接" : " · 译文来源已关闭");
+                    render();
+                    LyricsSource donorProvider=sources.provider(mix.donor().sourceId());
+                    if (force && donorEnabled && (canRefresh(provider) || canRefresh(donorProvider)))
+                        refreshMix(requestSong,binding,mix,provider,donorProvider,token);
+                    else foreground(false);
+                    return;
+                }
                 selected = binding; message = label(binding) + " · 已记住的选择"; render();
                 if (provider != null && provider.supportsEnhancement()
                         && (force || !binding.hasWords() || !binding.hasTranslation())) refreshBinding(requestSong, binding, provider, token);
@@ -340,9 +368,10 @@ final class LyricsRuntime implements LyricsPanel.Actions {
             if(provider!=null && provider.supportsEnhancement()) {refreshBinding(requestSong,binding,provider,token);return;}
         }
         if (song.title().isBlank()) {
+            lookupDiagnostic("missing-metadata");
             message = "歌曲信息不完整，保留原生歌词；可点“选词”搜索";foreground(false); render(); return;
         }
-        if (enabled.isEmpty()) { message = "未启用歌词来源，保留原生歌词";foreground(false); render(); return; }
+        if (enabled.isEmpty()) { lookupDiagnostic("no-sources"); message = "未启用歌词来源，保留原生歌词";foreground(false); render(); return; }
         String policy=PlaylistPreloader.policy(enabled);
         Song cacheSong=cacheIdentity(requestSong);
         PreloadCache.Pool pool=cache.get(cacheSong,policy);
@@ -354,7 +383,7 @@ final class LyricsRuntime implements LyricsPanel.Actions {
             render();
             // A queue query can lack duration/album. An unmatched pool must not
             // suppress the normal lookup with complete current playback metadata.
-            if(!force && cached!=null && pool.complete()){foreground(false);return;}
+            if(!force && cached!=null && pool.complete()){lookupDiagnostic("queue-cache");foreground(false);return;}
         }
         if(cached==null)message = "正在查询歌词…";
         foreground(true);render();
@@ -370,6 +399,8 @@ final class LyricsRuntime implements LyricsPanel.Actions {
                 cache.put(cacheSong,policy,result.candidates(),result.errors().isEmpty());
                 selected = result.selected(); candidates = result.candidates();
                 if(selected==null && !result.errors().isEmpty() && cached!=null){selected=cached;candidates=pool.candidates();}
+                lookupDiagnostic(selected!=null ? "synced" : !candidates.isEmpty() ? "no-confident-match"
+                        : !result.errors().isEmpty() ? "source-error" : "no-synced-candidate");
                 if (selected != null) message = label(selected) + " · 已自动择优";
                 else if (!candidates.isEmpty()) message = "找到候选，但无法确认歌曲版本；可点“选词”手动确认";
                 else if (!result.errors().isEmpty()) message = String.join("；", result.errors()) + "；保留原生歌词";
@@ -377,6 +408,31 @@ final class LyricsRuntime implements LyricsPanel.Actions {
                 if (selected != null && !result.errors().isEmpty()) message += " · 部分来源查询失败";
                 render();
             });
+        });
+    }
+    private static boolean canRefresh(LyricsSource provider) { return provider!=null && provider.supportsEnhancement(); }
+    private void refreshMix(Song request, Candidate primary, BindingStore.Mix cached,
+                            LyricsSource primaryProvider, LyricsSource donorProvider, long token) {
+        foreground(true);
+        network.execute(() -> {
+            try {
+                Candidate updated = canRefresh(primaryProvider)?primaryProvider.refresh(primary).preserveCache(primary):primary;
+                Candidate donor = canRefresh(donorProvider)?donorProvider.refresh(cached.donor()).preserveCache(cached.donor()):cached.donor();
+                var plan=TranslationSupplement.manual(updated,donor);
+                main.post(() -> {
+                    if (token!=generation.get() || !sameSong(request)) return;
+                    foreground(false);
+                    if (plan!=null) saveMix(request,updated,donor,plan);
+                    else message="刷新后无法对齐，继续使用已保存的拼接";
+                    render();
+                });
+            } catch (Exception error) {
+                main.post(() -> {
+                    if (token!=generation.get() || !sameSong(request)) return;
+                    foreground(false);message="拼接歌词刷新失败，继续使用已保存的版本";render();
+                    logger.write("手动拼接刷新失败",error);
+                });
+            }
         });
     }
     private void refreshBinding(Song request, Candidate cached, LyricsSource provider, long token) {
@@ -503,7 +559,7 @@ final class LyricsRuntime implements LyricsPanel.Actions {
     @Override public void choose(Context context) { openControls(context,"choose"); }
     @Override public void sources(Context context) { openControls(context,"settings"); }
     private void openControls(Context context,String route) {
-        initialize(context);updateSyncExpansion(songKey());syncExpansion.collapse();settingsRoute=route;render();
+        initialize(context);updateSyncExpansion(songKey());syncExpansion.collapse();clearMixDraft();settingsRoute=route;render();
         if(searchQuery.isBlank() && song!=null)searchQuery=SearchQuery.of(song,"").keywords();
         SettingsDialog sheet=prepareSettings(context);
         if(sheet!=null)sheet.show();
@@ -541,14 +597,29 @@ final class LyricsRuntime implements LyricsPanel.Actions {
                 }
                 if(anchor!=null)sync(anchor);
             }
-            case "choose", "settings", "confirmClear" -> {settingsRoute=command.action();render();}
-            case "search" -> {searchQuery=command.text();settingsRoute="choose";manualSearch(context,song,searchQuery);}
-            case "select" -> {
-                Candidate choice=controlCandidates().stream().filter(c->c.sourceId().equals(command.sourceId()) && c.id().equals(command.text())).findFirst().orElse(null);
-                if(choice==null)return;
-                generation.incrementAndGet();foreground(false);selected=choice;bindings.put(song,choice);
-                message=label(choice)+" · 已记住的选择";render();closeSettings();
+            case "choose", "settings", "confirmClear" -> {clearMixDraft();settingsRoute=command.action();render();}
+            case "search" -> {
+                searchQuery=command.text();mixNotice="";
+                if (!isMixRoute()) settingsRoute="choose";
+                manualSearch(context,song,searchQuery);
             }
+            case "select" -> {
+                Candidate choice=findChoice(command);
+                if(choice==null)return;
+                selectSingle(song,choice);closeSettings();
+            }
+            case "startMix", "mixMain" -> {
+                clearMixDraft();
+                mixPrimary=command.action().equals("startMix") && savedMix!=null?savedMix.primary():null;
+                settingsRoute=mixPrimary==null?"mixMain":"mixDonor";render();
+            }
+            case "mixPrimary" -> {
+                var choice=findChoice(command);
+                if (!settingsRoute.equals("mixMain") || foregroundBusy || choice==null || !choice.hasWords()) return;
+                mixPrimary=choice;mixNotice="";settingsRoute="mixDonor";render();
+            }
+            case "applyMix" -> applyMix(context,findChoice(command));
+            case "removeMix" -> removeMix();
             case "clearBinding" -> {bindings.remove(song);settingsRoute="choose";lookup(true);}
             case "retry" -> {
                 for(var ref:new ArrayList<>(panels.values())){var panel=ref.get();if(panel!=null)panel.restartRenderer();}
@@ -568,10 +639,68 @@ final class LyricsRuntime implements LyricsPanel.Actions {
             default -> { }
         }
     }
+    private boolean isMixRoute() { return settingsRoute.equals("mixMain") || settingsRoute.equals("mixDonor"); }
+    private void clearMixDraft() {
+        if (isMixRoute()) settingsRoute="choose";
+        mixPrimary=null;mixNotice="";
+    }
+    private static boolean sameChoice(Candidate a,Candidate b) {
+        return a!=null && b!=null && a.sourceId().equals(b.sourceId()) && a.id().equals(b.id());
+    }
+    private Candidate findChoice(SettingsCommand command) {
+        return controlCandidates().stream().filter(c->c.sourceId().equals(command.sourceId()) && c.id().equals(command.text()))
+                .findFirst().orElse(null);
+    }
+    private void selectSingle(Song request,Candidate choice) {
+        generation.incrementAndGet();foreground(false);selected=choice;bindings.put(request,choice);
+        savedMix=null;clearMixDraft();message=label(choice)+" · 已记住的选择";render();
+    }
+    private void removeMix() {
+        if(savedMix!=null)selectSingle(song,savedMix.primary());
+        else {bindings.removeMix(song);render();}
+    }
+    private void applyMix(Context context,Candidate donor) {
+        var primary=mixPrimary;
+        if (!settingsRoute.equals("mixDonor") || foregroundBusy || primary==null || donor==null
+                || sameChoice(primary,donor) || !donor.hasTranslation()) return;
+        Song request=song;
+        long token=generation.incrementAndGet();
+        var owner=new WeakReference<>(context);
+        mixNotice="正在核对歌词和时间轴…";foreground(true);render();
+        network.execute(()->{
+            var plan=TranslationSupplement.manual(primary,donor);
+            main.post(()->{
+                if(token!=generation.get() || !sameSong(request))return;
+                foreground(false);
+                if(plan==null){
+                    if (settingsRoute.equals("mixDonor") && mixPrimary==primary)
+                        mixNotice="原文或时间对不上，换一个译文版本试试。";
+                    render();return;
+                }
+                saveMix(request,primary,donor,plan);
+                clearMixDraft();render();
+                var live=owner.get();
+                if(live!=null && liveActivity(live))toast(live,"已记住拼接 · "+plan.translatedLines()+" 行译文"
+                        +(showTranslation?"":"（译文显示已关闭）"));
+            });
+        });
+    }
+    private void saveMix(Song request,Candidate primary,Candidate donor,TranslationSupplement.Manual plan) {
+        bindings.putMix(request,primary,donor,plan);
+        selected=plan.candidate();savedMix=new BindingStore.Mix(primary,donor,selected);
+        message=label(selected)+" · 已记住手动拼接";
+    }
     private List<Candidate> controlCandidates() {
         var available=new ArrayList<>(candidates);
-        if(!manualResults && LyricsResults.displayable(selected) && available.stream().noneMatch(c->c.sourceId().equals(selected.sourceId()) && c.id().equals(selected.id())))available.add(selected);
+        if(!manualResults) {
+            Candidate original=savedMix==null?selected:savedMix.primary();
+            if (original!=null && original.translationSourceId().isBlank()) addChoice(available,original);
+            if (savedMix!=null && sources.isEnabled(savedMix.donor().sourceId())) addChoice(available,savedMix.donor());
+        }
         return LyricsResults.ranked(song,resultQuery,available);
+    }
+    private static void addChoice(List<Candidate> available,Candidate candidate) {
+        if (LyricsResults.displayable(candidate) && available.stream().noneMatch(c->sameChoice(c,candidate)))available.add(candidate);
     }
     private SettingsState settingsState() {
         String rendererError="";
@@ -580,13 +709,18 @@ final class LyricsRuntime implements LyricsPanel.Actions {
         }}
         String quality=selected==null?"":(selected.hasWords()?"逐字同步":selected.hasSynced()?"逐行同步":"纯文本")
                 +translationStatus(selected);
+        var choices=controlCandidates();
+        if (settingsRoute.equals("mixMain")) choices=choices.stream().filter(Candidate::hasWords).toList();
+        else if (settingsRoute.equals("mixDonor")) choices=choices.stream().filter(c->c.hasTranslation() && !sameChoice(mixPrimary,c)).toList();
         return new SettingsState(song,message,selected==null?"":sources.nameOf(selected.sourceId()),quality,
                 rendererError,showTranslation,sources.preloadEnabled(),preloadLabel(),lyricAdvanceMs,
                 sources.ordered().stream().map(s->new SettingsState.Source(s.id(),s.name(),sources.isEnabled(s.id()))).toList(),
-                settingsRoute,searchQuery,foregroundBusy,song!=null && bindings.get(song)!=null,
-                controlCandidates().stream().map(c->new SettingsState.Choice(c.sourceId(),c.id(),c.title(),c.artist(),c.album(),
+                settingsRoute,searchQuery,foregroundBusy,song!=null && bindings.has(song),
+                choices.stream().map(c->new SettingsState.Choice(c.sourceId(),c.id(),c.title(),c.artist(),c.album(),
                         c.durationMs(),sources.nameOf(c.sourceId()),c.hasWords(),c.hasTranslation(),selected!=null &&
-                        c.sourceId().equals(selected.sourceId()) && c.id().equals(selected.id()))).toList());
+                        c.sourceId().equals(selected.sourceId()) && c.id().equals(selected.id()))).toList(),
+                new SettingsState.Mix(mixPrimary==null?"":mixPrimary.title()+" · "+sources.nameOf(mixPrimary.sourceId()),
+                        mixNotice,song!=null && bindings.hasMix(song)));
     }
     private void legacySettings(Context context) {
         initialize(context);closeSettings();
@@ -688,10 +822,7 @@ final class LyricsRuntime implements LyricsPanel.Actions {
         new AlertDialog.Builder(context).setTitle("选择歌词 · " + request.title())
                 .setItems(labels, (dialog, index) -> {
                     if (!sameSong(request)) { toast(context, "歌曲已切换，请重新选词"); return; }
-                    generation.incrementAndGet();
-                    foreground(false);
-                    selected = found.get(index); bindings.put(request, selected);
-                    message = label(selected) + " · 已记住的选择"; render();
+                    selectSingle(request,found.get(index));
                 }).setNeutralButton("修改搜索 / 清除绑定", (dialog, index) -> legacySearchDialog(context, request))
                 .setNegativeButton("取消", null).show();
     }

@@ -12,6 +12,10 @@ final class LocalLyricsDocument {
     LocalLyricsDocument(String html) {
         this(URL, html);
     }
+    LocalLyricsDocument(byte[] html) {
+        this.url = URL;
+        this.html = html;
+    }
 
     LocalLyricsDocument(String url, String html) {
         this.url = url;
