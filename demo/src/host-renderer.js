@@ -1,5 +1,5 @@
 import {LyricPlayer, LayoutReason, MeshGradientRenderer} from '@applemusic-like-lyrics/core';
-import {positionAt, mediaPositionAt, isSeek} from './host-clock.js';
+import {positionAt, mediaPositionAt, isSeek, timelineSample} from './host-clock.js';
 import {AlbumBackground} from './album-background.js';
 
 const host = document.querySelector('#lyrics');
@@ -46,17 +46,36 @@ player.setEnableSpring(!reducedMotion.matches);
 player.setOptimizeOptions({tryAdvanceStartTime:false});
 let sample = {serial:0,positionMs:0,receivedAt:performance.now(),playing:false,speed:1,epoch:0,durationMs:0};
 let lines = [], showTranslation = true, visible = !document.hidden, requestedVisible = true, frameId = 0, lastFrame = performance.now();
+let staged = 0, placing = false, appliedPlaying, adjustedRate = false, hasTimeline = false;
 let holdTimer = 0, heldUntil = 0;
+function updatePlaying(force = false) {
+  const playing = visible && sample.playing;
+  if (!force && playing === appliedPlaying) return;
+  appliedPlaying = playing;
+  if (playing) player.resume(); else player.pause();
+  syncBackground();
+}
 function syncBackground() {background.setPlayback(visible && !document.hidden,sample.playing,reducedMotion.matches);}
 function loadLines(ms) {
   const rows = lines.map(line => ({startTime:line.startTime,endTime:line.endTime,
     words:line.words.length ? line.words : [{word:line.text,startTime:line.startTime,endTime:line.endTime}],
     translatedLyric:showTranslation ? line.translatedLyric : '',romanLyric:'',isBG:false,isDuet:false}));
+  const ticket = ++staged;
+  placing = true; host.classList.add('placing');
+  if (player.getEnableSpring()) player.setEnableSpring(false);
   player.setLyricLines(rows, ms);
-  player.setCurrentTime(ms,true);
-  if (sample.playing && visible) player.resume(); else player.pause();
-  syncBackground();
+  updatePlaying(true);
   player.update(0);
+  // Wait for resize/line measurements before handing this viewport to Android.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (ticket !== staged) return;
+    player.setCurrentTime(positionAt(sample,performance.now()));
+    player.update(0);
+    placing = false;
+    if (!reducedMotion.matches) player.setEnableSpring(true);
+    host.classList.remove('placing');
+    window.YtmLyricsBridge?.composed?.(sample.serial);
+  }));
 }
 function sync(next) {
   if (next.serial !== sample.serial) return;
@@ -65,9 +84,7 @@ function sync(next) {
   const seek = isSeek(sample,aligned,now);
   sample = aligned;
   player.setCurrentTime(positionAt(sample,now),seek);
-  if (sample.playing && visible) player.resume(); else player.pause();
-  syncBackground();
-  player.update(0);
+  updatePlaying();
   schedule();
 }
 function resumeFollow() {
@@ -100,29 +117,43 @@ function frame(now) {
   // AMLL's word animations default to 1x. Keep their Web Animations playback
   // rates aligned with YTM; never substitute invented word timestamps.
   const rate = sample.speed > 0 ? sample.speed : 1;
-  for (const animation of player.getElement().getAnimations({subtree:true})) {
-    if (animation.id && animation.playbackRate !== rate) animation.playbackRate = rate;
+  if (rate !== 1 || adjustedRate) {
+    for (const animation of player.getElement().getAnimations({subtree:true})) {
+      if (animation.id && animation.playbackRate !== rate) animation.playbackRate = rate;
+    }
+    adjustedRate = rate !== 1;
   }
   schedule();
 }
-function schedule() { if (visible && !frameId) frameId = requestAnimationFrame(frame); }
+function schedule() { if (visible && hasTimeline && !frameId) frameId = requestAnimationFrame(frame); }
 function applyVisibility() {
   visible=requestedVisible && !document.hidden;
-  if (visible) {lastFrame=performance.now(); if(sample.playing)player.resume();schedule();}
-  else {if(frameId)cancelAnimationFrame(frameId);frameId=0;player.pause();}
+  if (visible) {lastFrame=performance.now();schedule();}
+  else {if(frameId)cancelAnimationFrame(frameId);frameId=0;}
+  updatePlaying();
   syncBackground();
 }
 window.YtmLyricsHost = Object.freeze({
+  setNavigationEdge(overlapDp) {
+    const root=document.documentElement;
+    const enabled=Number.isFinite(overlapDp) && overlapDp>=0;
+    root.toggleAttribute('data-navigation-edge',enabled);
+    if(enabled) root.style.setProperty('--navigation-overlap',`${overlapDp}px`);
+    else root.style.removeProperty('--navigation-overlap');
+  },
   setArtwork:frame=>background.setArtwork(frame),
-  setData(data) {
-    clearTimeout(holdTimer); resumeFollow();
-    lines = data.lines; showTranslation = data.translation;
-    sample = {serial:data.serial,positionMs:0,receivedAt:performance.now(),playing:false,speed:1,epoch:0,durationMs:data.durationMs};
+  setData(data, initial, translation = data.translation, color) {
+    clearTimeout(holdTimer); heldUntil = 0;
+    lines = data.lines; showTranslation = translation; hasTimeline = lines.length > 0;
+    const now = performance.now();
+    sample = timelineSample(data,initial,now);
+    if (/^#[a-f0-9]{6}$/i.test(color ?? '')) document.documentElement.style.setProperty('--album-edge',color);
     host.classList.toggle('line-only',!data.wordTimed);
-    loadLines(0); schedule();
+    loadLines(positionAt(sample,now)); schedule();
   },
   sync,
   setTranslation(enabled) {
+    if (showTranslation === enabled) return;
     const now = performance.now(); sample = {...sample,positionMs:mediaPositionAt(sample,now),receivedAt:now};
     showTranslation = enabled; loadLines(positionAt(sample,now));
   },
@@ -130,7 +161,7 @@ window.YtmLyricsHost = Object.freeze({
     requestedVisible = value;applyVisibility();
   }
 });
-reducedMotion.addEventListener('change',() => {player.setEnableSpring(!reducedMotion.matches);syncBackground();});
+reducedMotion.addEventListener('change',() => {if (!placing) player.setEnableSpring(!reducedMotion.matches);syncBackground();});
 document.addEventListener('visibilitychange',applyVisibility);
 window.addEventListener('pagehide',()=>background.dispose(),{once:true});
 window.YtmLyricsBridge?.ready();

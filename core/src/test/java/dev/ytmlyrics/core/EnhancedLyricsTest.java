@@ -5,6 +5,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EnhancedLyricsTest {
+    @Test public void fallbackFindsTheCurrentLineWithoutStartingAtTheTop() {
+        var lines = TimedLyrics.fromLrc("[00:03]开场\n[00:49]中段\n[01:09]尾声", 80_000);
+        assertEquals(-1, TimedLyrics.activeLine(lines, -500));
+        assertEquals(1, TimedLyrics.activeLine(lines, 49_500));
+        assertEquals(0, TimedLyrics.activeLine(lines, 48_999));
+        assertEquals(2, TimedLyrics.activeLine(lines, 80_000));
+    }
     private static Candidate candidate(String provider,String id,String lrc,List<TimedLyrics.Line> enhanced) {
         return new Candidate(provider,id,"Song","Artist","",10000,null,lrc,false,enhanced,"");
     }

@@ -8,6 +8,7 @@ public record ArtworkFrame(long revision,String image,int color) {
     public static ArtworkFrame empty(long revision) { return new ArtworkFrame(revision,"",DEFAULT_COLOR); }
     public String json() {
         return "{\"revision\":"+revision+",\"image\":"+JSONObject.quote(image)
-                +",\"color\":"+JSONObject.quote(String.format(java.util.Locale.ROOT,"#%06x",color&0xffffff))+"}";
+                +",\"color\":"+colorJson(color)+"}";
     }
+    static String colorJson(int color) { return JSONObject.quote(String.format(java.util.Locale.ROOT,"#%06x",color&0xffffff)); }
 }

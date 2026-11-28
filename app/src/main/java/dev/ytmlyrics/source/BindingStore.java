@@ -4,21 +4,29 @@ import android.content.SharedPreferences;
 import dev.ytmlyrics.core.Candidate;
 import dev.ytmlyrics.core.Song;
 import dev.ytmlyrics.core.TimedLyrics;
+import dev.ytmlyrics.core.TranslationSupplement;
+import java.util.ArrayList;
 import java.util.List;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 /** Explicit user selections survive restarts in YTM's private app storage. */
 public final class BindingStore {
+    public record Mix(Candidate primary, Candidate donor, Candidate selection) {}
     private final SharedPreferences preferences;
     public BindingStore(SharedPreferences preferences) { this.preferences = preferences; }
+    public boolean has(Song song) { return preferences.contains(key(song)); }
+    public boolean hasMix(Song song) { return preferences.contains(mixKey(song)); }
+    private static String key(Song song) { return "binding:" + song.key(); }
+    private static String mixKey(Song song) { return "binding-mix:" + song.key(); }
     public Candidate get(Song song) {
-        String json = preferences.getString("binding:" + song.key(), null);
+        String json = preferences.getString(key(song), null);
         if (json == null) return null;
         try {
             return decode(new JSONObject(json));
         } catch (JSONException error) {
-            preferences.edit().remove("binding:" + song.key()).apply();
+            remove(song);
             return null;
         }
     }
@@ -34,7 +42,7 @@ public final class BindingStore {
     }
     public void put(Song song, Candidate candidate) {
         try {
-            preferences.edit().putString("binding:" + song.key(),encode(candidate).toString()).apply();
+            preferences.edit().putString(key(song),encode(candidate).toString()).remove(mixKey(song)).apply();
         } catch (JSONException error) { throw new IllegalArgumentException("歌词绑定无法保存", error); }
     }
     static JSONObject encode(Candidate candidate) throws JSONException {
@@ -54,5 +62,47 @@ public final class BindingStore {
                     .put("schema", 3).put("instrumental",candidate.instrumental()).put("enhanced",LyricsJson.lines(candidate.enhanced()));
             return value;
     }
-    public void remove(Song song) { preferences.edit().remove("binding:" + song.key()).apply(); }
+    public void putMix(Song song, Candidate primary, Candidate donor, TranslationSupplement.Manual result) {
+        try {
+            var original = primary.timeline();
+            var mixed = result.candidate().timeline();
+            var changes = new JSONArray();
+            for (int i=0; i<original.size(); i++) {
+                String translation = mixed.get(i).translation();
+                if (!original.get(i).translation().equals(translation))
+                    changes.put(new JSONObject().put("line",i).put("translation",translation));
+            }
+            // Keep the unmodified primary in the existing key. No duplicated word timing in the mix.
+            var mix = new JSONObject().put("donor",encode(donor)).put("changes",changes);
+            preferences.edit().putString(key(song),encode(primary).toString())
+                    .putString(mixKey(song),mix.toString()).apply();
+        } catch (JSONException error) { throw new IllegalArgumentException("手动拼接无法保存", error); }
+    }
+    public Mix getMix(Song song, Candidate primary) {
+        String json = preferences.getString(mixKey(song), null);
+        if (json == null || primary == null) return null;
+        try {
+            var value = new JSONObject(json);
+            var donor = decode(value.getJSONObject("donor"));
+            var lines = new ArrayList<>(primary.timeline());
+            var changes = value.getJSONArray("changes");
+            int previous = -1;
+            if (!primary.hasWords() || !donor.hasTranslation()) throw new JSONException("Missing mix source data");
+            for (int i=0; i<changes.length(); i++) {
+                var item = changes.getJSONObject(i);
+                int index = item.getInt("line");
+                String text = item.getString("translation");
+                if (index <= previous || index >= lines.size() || text.isBlank()) throw new JSONException("Invalid mix line");
+                var row = lines.get(index);
+                lines.set(index, new TimedLyrics.Line(row.startMs(),row.endMs(),row.text(),text,row.words()));
+                previous = index;
+            }
+            return new Mix(primary, donor, TranslationSupplement.withTranslations(primary,lines,donor.sourceId()));
+        } catch (JSONException error) {
+            removeMix(song);
+            return null;
+        }
+    }
+    public void removeMix(Song song) { preferences.edit().remove(mixKey(song)).apply(); }
+    public void remove(Song song) { preferences.edit().remove(key(song)).remove(mixKey(song)).apply(); }
 }

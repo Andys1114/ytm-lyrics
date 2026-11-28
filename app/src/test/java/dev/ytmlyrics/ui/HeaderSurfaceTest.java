@@ -58,9 +58,11 @@ public class HeaderSurfaceTest {
         var close = row.add(0x7f0b026a,true,"native-close");
         var title = slot.add(0x7f0b05d0,false,null);
         var body = sheet.add(0x7f0b08ae,false,"body");
-        var located = LyricsHeaderChrome.locate(title,TREE);
+        var ids = new LyricsHeaderChrome.Ids(0x7f0b08b0,0x7f0b026a,0x7f0b08b2,0x7f0b05a2,0x7f0b08b1);
+        var located = LyricsHeaderChrome.locate(title,TREE,ids);
         assertEquals(new LyricsHeaderChrome.Shell<>(surface,holder,close,border),located);
-        assertNull(LyricsHeaderChrome.locate(body,TREE));
+        assertNull(LyricsHeaderChrome.locate(body,TREE,ids));
+        assertNull(LyricsHeaderChrome.locate(title,TREE,new LyricsHeaderChrome.Ids(0,0,0,0,0)));
         var painter = painter();
         painter.paint(List.of(new HeaderSurface.Target<>(located.surface(),SURFACE),
                 new HeaderSurface.Target<>(located.holder(),CLEAR),

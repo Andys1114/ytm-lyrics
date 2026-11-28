@@ -3,7 +3,7 @@ package dev.ytmlyrics.hook;
 import dev.ytmlyrics.core.Song;
 import java.lang.reflect.Method;
 
-/** Fixed YTM 9.41.52 music-video enum; its wire numbers are not Song enum ordinals. */
+/** Host music-video enum; its wire numbers are not Song enum ordinals. */
 final class HostPlaybackType {
     static final String METADATA_KEY = "dev.ytmlyrics.PLAYBACK_TYPE";
     private HostPlaybackType() {}
@@ -17,21 +17,21 @@ final class HostPlaybackType {
         return Song.PlaybackType.UNKNOWN;
     }
 
-    static Method endpointReader(ClassLoader loader) throws ReflectiveOperationException {
-        Method reader = Class.forName("hlk", false, loader).getDeclaredMethod("H", Class.forName("ajrz", false, loader));
+    static Method endpointReader(ClassLoader loader, HostPlaybackProfile profile) throws ReflectiveOperationException {
+        Method reader = Class.forName(profile.reader(), false, loader)
+                .getDeclaredMethod(profile.readerMethod(), Class.forName(profile.endpoint(), false, loader));
+        if (!java.lang.reflect.Modifier.isStatic(reader.getModifiers())
+                || reader.getReturnType().getMethod("getNumber").getReturnType() != int.class) {
+            throw new NoSuchMethodException("Unexpected playback type reader");
+        }
         reader.setAccessible(true);
         return reader;
     }
 
     /** Reads the item's selected endpoint, including hxq's current audio/video counterpart. */
-    static int wireType(Object item) throws ReflectiveOperationException {
-        return item == null ? 0 : wireType(item, endpointReader(item.getClass().getClassLoader()));
-    }
-
     static int wireType(Object item, Method endpointReader) throws ReflectiveOperationException {
-        if (item == null) return 0;
-        // hxp.n()/hxq.n() yield abjj; abjj.b is the selected watch endpoint.
-        // hlk.H handles the host's endpoint extensions and missing-type semantics.
+        if (item == null || endpointReader == null) return 0;
+        // The selected descriptor's b field is the endpoint, including audio/video counterparts.
         Object descriptor = HostPanelFactory.call(item, "n");
         if (descriptor == null) return 0;
         Object endpoint = HostPanelFactory.get(descriptor, "b");

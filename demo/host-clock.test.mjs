@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {positionAt,mediaPositionAt,isSeek} from './src/host-clock.js';
+import {positionAt,mediaPositionAt,isSeek,timelineSample} from './src/host-clock.js';
 const base={serial:1,epoch:1,positionMs:1000,durationMs:30000,receivedAt:100,playing:false,speed:1};
 assert.equal(positionAt(base,5100),1000);
 assert.equal(positionAt({...base,playing:true},1100),2000);
@@ -25,12 +25,18 @@ assert.equal(isSeek(base,{...base,offsetMs:100},100),true); // Even a 100 ms adj
 const translated={...playing,offsetMs:500};
 const refreshed={...translated,positionMs:mediaPositionAt(translated,400),receivedAt:400};
 assert.equal(positionAt(refreshed,600),positionAt(translated,600)); // Translation rebuild must not apply offset twice.
+const later = timelineSample({serial:7,durationMs:360000},
+  {serial:7,positionMs:180000,playing:false,speed:1,epoch:2,offsetMs:500}, 120);
+assert.equal(positionAt(later,120),180500); // First frame uses the current line, not the start of the song.
+assert.equal(positionAt(later,800),180500);
+assert.equal(positionAt(timelineSample({serial:8,durationMs:10000},later,150),150),0);
 const html=readFileSync(new URL('../app/src/main/assets/amll/lyrics.html',import.meta.url),'utf8');
 assert.ok(html.includes('YtmLyricsHost') && html.includes('YtmLyricsBridge'));
 assert.ok(!html.includes('DemoTimeline') && !html.includes('test-controls'));
 assert.ok(html.includes("connect-src 'none'"));
 assert.ok(html.includes('img-src data:'));
-assert.ok(html.includes('MeshGradientRenderer') && html.includes('setArtwork'));
+assert.ok(html.includes('webglcontextlost') && html.includes('setArtwork') && html.includes('composed'));
+assert.ok(html.includes('setNavigationEdge') && html.includes('--navigation-overlap'));
 assert.ok(html.includes('font-size:max(18px,.62em)'));
 const preview=readFileSync(new URL('./lyrics-preview.html',import.meta.url),'utf8');
 assert.ok(preview.includes('font-size:max(18px,.62em)'));

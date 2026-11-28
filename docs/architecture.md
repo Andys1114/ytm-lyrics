@@ -63,7 +63,7 @@ flowchart TD
 | --- | --- | --- |
 | `core` | 纯 Java 8/17，**严格禁止引入 Android SDK 或 Xposed** | `Song`、`Candidate`、`TimedLyrics` 领域模型；歌曲匹配与打分；时间戳转换；队列预载调度算法；来源接口抽象。 |
 | `app/source` | Android 基本库、网络 transport | 对接网易云音乐、QQ 音乐和 LRCLIB，处理 YRC/QRC 及 LRC；负责配置序列化与本地存储。 |
-| `app/hook` | modern libxposed API 102 | 精确适配固定宿主版本（`com.google.android.apps.youtube.music` 9.41.52 / 94152240）；拦截媒体会话、队列发布与歌词入口。 |
+| `app/hook` | modern libxposed API 102 | 按接口签名识别 YouTube Music 播放器适配档；接入媒体会话、队列发布与歌词入口。 |
 | `app/ui` | Android Views, WebView | `LyricsPanel` 容器排版；`ExclusiveContent` 互斥挂载；`RendererSession` 两次重建退避；统一设置弹窗。 |
 | `demo/src` | AMLL Core 0.6.0, Rollup, WebGL | 独立前端离线 Bundle；封面流动网格背景；3 秒手动滚动恢复跟随补丁；宿主进程通信桥接。 |
 
@@ -171,6 +171,8 @@ YouTube Music 9.41.52（94152240）的新版歌词入口替换 `vke.c()` 返回�
 
 ### 统一设置入口与 Litho 按钮激活
 
+- **歌词首帧**：备用列表复用可见行，直接定位到当前播放进度。后台读取离线文档并编码歌词；逐字页将时间轴和当前进度一起接收，首屏排版不使用弹簧动画。WebView 报告该时间轴可绘制后才替换备用列表，随后再启动封面动效。
+- **手势导航区**：可见的增强歌词正文贴齐窗口底边时，只绘制底部手势 inset 的背景。AMLL 在安全边界渐变至同色，歌词和触摸区留在安全区域内；关闭歌词、切换窗口或进入三键导航时撤掉背景，不改系统导航设置。
 - **直接入口与离线界面**：现代界面把共享 `LyricsQuickActions` 放入 `vly.J` 所在的原生标题槽，与歌词标题及原生关闭控件同行；不增加 F/G 动作条的直接子项，重新绑定前还原标题槽。未接入原生标题时 `LyricsPanel` 使用自己的同行标题作为备用入口；选词／设置共用同高 MDUI 页面，包含候选、搜索、清除确认与偏好。标题栏的 `LyricsOffsetWheel` 默认只显示读数；展开层锚定到胶囊，使中央读数的坐标保持不变，正文布局不变。`SyncExpansion` 按歌曲身份管理展开状态，调节仍使用原偏移存储与显示时间算法。`SettingsDialog` 按 Activity 预热并复用 WebView，关闭只收起，销毁 Activity 或渲染失败才释放。原生标题与关闭动作保持不变。
 - **背景范围与还原**：只处理 `vly.F` 完整标题子树，图标控件使用透明波纹避免不透明黑块；切回原生正文或标题被复用到其他面板时，`HeaderSurface` 恢复各自原背景，不染色上方迷你播放器。
 - **播放器歌词按钮激活**：通过监听底栏 `com.facebook.litho.ComponentHost` 的绘制与属性调用，使处于不可用状态的歌词按钮保持 `enabled=true`、`clickable=true` 与激活透明度，且在离开歌词按钮绘制范围时恢复宿主画笔，不污染同栏的其他操作图标。
@@ -226,7 +228,7 @@ stateDiagram-v2
 
 ## 适配基线与维护约定
 
-- **目标宿主**：YouTube Music **9.41.52 / versionCode 94152240**。
+- **宿主适配档**：YouTube Music **9.41.52（94152240，已实测）**、**9.45.51（94551240，APK 静态核对通过，待真机验收）**。
 - **系统环境**：Android 16（API 36），需 Root 及支持 modern libxposed API 102 的框架。
-- **版本隔离**：混淆类名与资源 ID 严格绑定上述版本。升级宿主必须重新进行静态定位分析并更新映射表。
+- **识别与回退**：`HostProfile` 核对原生面板和控制器签名；相同接口形状可复用现有适配档。资源按宿主资源名解析。标题、歌词按钮外观和重排、队列预载等接缝单独安装；无法识别主接口时不改动宿主。新增混淆形状先比对 APK，再添加明确的映射，不猜测相近版本。
 - **验证原则**：PC 端负责单元测试、协议联调、Node 渲染检查与 Lint；**真实手机上的 Hook 注入、界面挂载、音频同步与性能表现由使用者在真机上验证**。

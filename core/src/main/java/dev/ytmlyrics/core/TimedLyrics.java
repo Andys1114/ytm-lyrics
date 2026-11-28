@@ -32,6 +32,17 @@ public final class TimedLyrics {
     private static final Pattern QRC_WORD = Pattern.compile("(.*?)\\((\\d+),(\\d+)\\)");
     private TimedLyrics() {}
 
+    /** Last row at or before the display clock; -1 before the first row. */
+    public static int activeLine(List<Line> lines, long positionMs) {
+        int low = 0, high = lines.size();
+        while (low < high) {
+            int middle = (low + high) >>> 1;
+            if (lines.get(middle).startMs() <= positionMs) low = middle + 1;
+            else high = middle;
+        }
+        return low - 1;
+    }
+
     public static List<Line> fromLrc(String lrc, long duration) {
         List<Lrc.Line> parsed = Lrc.parse(lrc);
         List<Line> result = new ArrayList<>();

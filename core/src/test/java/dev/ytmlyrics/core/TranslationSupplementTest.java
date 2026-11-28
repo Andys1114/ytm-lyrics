@@ -105,4 +105,32 @@ public class TranslationSupplementTest {
         assertEquals("more", mixed.translationSourceId());
         assertEquals(List.of("已有译文", "", "Three", "Four"), mixed.timeline().stream().map(TimedLyrics.Line::translation).toList());
     }
+
+    @Test public void manualDonorTakesPriorityOnlyWhereItsLyricsAlign() {
+        var primary = primary();
+        var donor = candidate("netease", "Song / Alternate Catalog Title", "Different Album", 180000,
+                false, 300, ORIGINAL, List.of("首句替换", "", "第三句", "末句"));
+        var mixed = TranslationSupplement.manual(primary, donor);
+        assertNotNull(mixed);
+        assertEquals(3, mixed.translatedLines());
+        assertEquals(List.of("首句替换", "", "第三句", "末句"),
+                mixed.candidate().timeline().stream().map(TimedLyrics.Line::translation).toList());
+        for (int i=0; i<primary.timeline().size(); i++) {
+            var before=primary.timeline().get(i); var after=mixed.candidate().timeline().get(i);
+            assertEquals(before.startMs(),after.startMs());
+            assertEquals(before.endMs(),after.endMs());
+            assertEquals(before.text(),after.text());
+            assertEquals(before.words(),after.words());
+        }
+        assertSame(primary, Resolver.select(SONG, List.of(primary, donor)));
+    }
+
+    @Test public void manualSelectionCannotForceAnUnalignedMix() {
+        var main = primary();
+        var words = List.of("A","B","C","D");
+        assertNull(TranslationSupplement.manual(main,main));
+        assertNull(TranslationSupplement.manual(main,donor("other", 1001, ORIGINAL, words)));
+        assertNull(TranslationSupplement.manual(main,donor("other", 0, List.of("晚風輕輕吹", "有不同句", "又不同", "一起回家"), words)));
+        assertNull(TranslationSupplement.manual(main,candidate("other","Song","Album",183000,false,0,ORIGINAL,words)));
+    }
 }

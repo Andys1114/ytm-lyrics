@@ -1,31 +1,34 @@
 plugins { id("com.android.application") }
+val unsignedDebug = providers.gradleProperty("unsignedDebug").map { it.toBoolean() }.orElse(false)
+
 android {
     enableKotlin = false
+    buildFeatures { buildConfig = true }
     namespace = "dev.ytmlyrics"
     compileSdk = 36
     defaultConfig {
-        applicationId = "dev.ytmlyrics"
+        applicationId = "io.github.andys1114.ytmlyrics"
         minSdk = 36
         targetSdk = 36
-        versionCode = 25
-        versionName = "0.7.14"
+        versionCode = 26
+        versionName = "0.8.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     signingConfigs.getByName("debug") {
-        // Keep local upgrades on the original key; fresh clones and CI use
-        // Android's standard debug signing instead of requiring a private file.
+        // Fresh clones and CI can use Android's default debug signing.
         val localKey = rootProject.file(".tooling/debug.keystore")
         if (localKey.isFile) storeFile = localKey
     }
-    buildTypes { getByName("release") { isMinifyEnabled = false } }
-}
-// Keep the installed preview's identity. Only the unsigned catalog build uses
-// the GitHub-owned package name; the Java namespace and Xposed entry stay fixed.
-androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
-    variant.applicationId.set("io.github.andys1114.ytmlyrics")
+    buildTypes {
+        getByName("debug") {
+            // Allow maintainers to use the installed Release's key for on-device diagnosis.
+            if (unsignedDebug.get()) signingConfig = null
+        }
+        getByName("release") { isMinifyEnabled = false }
+    }
 }
 dependencies {
     implementation(project(":core"))

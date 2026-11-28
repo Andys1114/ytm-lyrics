@@ -2,7 +2,7 @@
 
 感谢你关注并愿意为 YTM Lyrics 做出贡献！
 
-在开始编写代码前，请先完整阅读 [构建与签名指南](docs/building.md) 和 [架构与行为契约](docs/architecture.md)。本项目基于 YouTube Music **9.41.52（versionCode 94152240）** 适配；若要适配新版宿主，需同时更新混淆映射、Hook 代码及相应的测试用例。
+在开始编写代码前，请先阅读 [构建与签名指南](docs/building.md) 和 [架构与行为契约](docs/architecture.md)。适配新版 YouTube Music 时，请同时更新混淆映射、Hook 代码及相应的测试用例；当前适配档见架构文档。
 
 ---
 
@@ -26,7 +26,7 @@
 | **新增歌词源** | `core` 的接口与 `app` 的 `source` 包 | 实现 `LyricsSource` 接口，提供稳定来源与歌曲 ID，在 `SourceRegistry` 中注册。接入新来源不修改播放器 Hook。 |
 | **匹配与时间算法** | `core/src/main/java/dev/ytmlyrics/core/` | 保持纯 Java 领域模型，不得依赖 Android SDK 或 Xposed；统一使用毫秒精度；严格遵循真实字词时间原则与手动绑定优先。 |
 | **网络协议与解密** | `app/src/main/java/dev/ytmlyrics/source/` | 使用可插拔的 HTTP transport，单元测试使用 Mock 数据测试正常解析、空结果、失败及向后兼容，**严禁将真实网络请求写入单元测试**。 |
-| **宿主 Hook 适配** | `app/src/main/java/dev/ytmlyrics/hook/` | 适配固定宿主版本；严格维护互斥挂载、原生回退与非歌词面板的属性恢复机制。 |
+| **宿主 Hook 适配** | `app/src/main/java/dev/ytmlyrics/hook/` | 按已核对的宿主接口选择适配档，保留互斥挂载、原生回退与非歌词面板的属性恢复。 |
 | **UI 与容错层** | `app/src/main/java/dev/ytmlyrics/ui/` | 处理 `LyricsPanel` 视图布局、WebView 限次自动恢复状态机（两次预算与指数退避）及设置菜单。 |
 | **前端与渲染动效** | `demo/src/` | 修改 AMLL 桥接、3 秒跟随或流体背景；完成后必须重新打包离线 Bundle 并同步至 `app/src/main/assets/amll/lyrics.html`，**切勿直接手改生成文件**。 |
 

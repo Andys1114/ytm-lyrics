@@ -38,7 +38,7 @@ git diff --cached --name-only
 > - 本机临时分析产物（`.analysis/`, `.device/`）
 > - 宿主官方 APK 安装包或反编译工程
 > - 个人测试导出的真实设备资料与未脱敏日志
-> - 聊天附件目录（`.codex-remote-attachments/`）
+> - 聊天附件目录（`.codex-attachments/`、`.codex-remote-attachments/`）
 > - 本地打包产物（`dist/`, `build/`）
 
 ### 2. 创建提交与 PR
@@ -85,11 +85,11 @@ git push -u origin HEAD
 keytool -genkeypair -keystore .tooling/catalog-release.p12 -storetype PKCS12 -alias ytm-lyrics-release -keyalg RSA -keysize 3072 -validity 10000
 ```
 
-目录版之后每次更新都使用同一密钥，不用本地或 CI 的调试密钥。下面以当前构建 `25-0.7.14` 为例，口令由签名工具在终端读取：
+目录版之后每次更新都使用同一密钥，不用本地或 CI 的调试密钥。把下例的 `$tag` 换成构建脚本打印的 tag，口令由签名工具在终端读取：
 
 ```powershell
 $tools = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0'
-$tag = '25-0.7.14'
+$tag = '26-0.8.0'
 & "$tools/zipalign.exe" -f 4 "dist/ytm-lyrics-$tag-unsigned.apk" "dist/ytm-lyrics-$tag-aligned.apk"
 & "$tools/apksigner.bat" sign --ks .tooling/catalog-release.p12 --ks-key-alias ytm-lyrics-release --out "dist/ytm-lyrics-$tag.apk" "dist/ytm-lyrics-$tag-aligned.apk"
 & "$tools/apksigner.bat" verify --verbose --print-certs "dist/ytm-lyrics-$tag.apk"
@@ -100,8 +100,8 @@ $tag = '25-0.7.14'
 
 ## 在目录仓发布 Release
 
-- **Tag**：`versionCode-versionName`，如 `25-0.7.14`；**标题**只用版本名，如 `0.7.14`。
+- **Tag**：`versionCode-versionName`，如 `26-0.8.0`；**标题**只用版本名，如 `0.8.0`。
 - **正文**：写对应版本的更新日志、支持的 YTM 版本和构建对应的公开源码提交链接。
-- **附件**：创建 Release 时一并上传已签名的 `dist/ytm-lyrics-25-0.7.14.apk`，不要上传 Debug、未签名或中间 APK。只替换附件不会触发目录机器人。
+- **附件**：创建 Release 时一并上传已签名的 `dist/ytm-lyrics-<tag>.apk`，不要上传 Debug、未签名或中间 APK。只替换附件不会触发目录机器人。
 
 目录收录要求仓库名等于包名、Description 非空，且至少有一个带正确 tag 和 APK 附件的 Release。发布后在 [模块目录](https://modules.lsposed.org/) 搜索包名确认展示。

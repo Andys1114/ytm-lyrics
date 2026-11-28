@@ -17,6 +17,7 @@ final class RendererSession {
 
     RendererSession(Driver driver) { this.driver = driver; }
     boolean ready() { return ready; }
+    boolean failed() { return blocked; }
     String status() { return status; }
     int attempts() { return attempts; }
     void attached(boolean value) {
